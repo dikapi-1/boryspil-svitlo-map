@@ -1,0 +1,17 @@
+{
+ "groupsUpdated": "2026-12-13T21:56:52.360Z",
+ "osmUpdated": "2026-12-13T21:58:58.075Z",
+ "built": "2026-12-13T21:58:58.553Z",
+ "stats": {
+  "addresses": 14231,
+  "noGroup": 44,
+  "exact": 970,
+  "viaSlash": 1666,
+  "approxBuilding": 1215,
+  "approxPoint": 915,
+  "onStreet": 8406,
+  "unplaced": 1015,
+  "streetsTotal": 488,
+  "streetsFound": 365
+ }
+}
