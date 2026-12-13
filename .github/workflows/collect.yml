@@ -1,0 +1,61 @@
+name: Collect data
+
+on:
+  schedule:
+    - cron: '17 2 * * *'   # every day at ~04:17 Kyiv time
+  workflow_dispatch:
+    inputs:
+      refresh_osm:
+        description: 'Download OpenStreetMap buildings again'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Refresh OSM buildings (weekly, or when asked)
+        if: github.event.inputs.refresh_osm == 'true' || hashFiles('data/osm.json') == ''
+        run: npm run osm
+      - name: Refresh OSM buildings on Mondays
+        if: github.event_name == 'schedule' && hashFiles('data/osm.json') != ''
+        run: |
+          if [ "$(date -u +%u)" = "1" ]; then npm run osm || echo "OSM refresh failed, keeping old file"; fi
+
+      - name: Collect groups from DTEK
+        run: npm run collect
+      - name: Build map layer
+        run: npm run build
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data site/data
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Оновлення даних $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M')"
+          git push
+
+  deploy:
+    needs: collect
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
