@@ -273,7 +273,7 @@ function renderStatus(meta) {
 
 (async function init() {
   const [geo, groupsData, meta, schedule] = await Promise.all([
-    fetch('data/map.geojson').then((r) => r.json()),
+    fetch('data/map.geojson').then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
     fetch('data/groups.json').then((r) => r.json()).catch(() => null),
     fetch('data/meta.json').then((r) => r.json()).catch(() => null),
     loadSchedule(),
