@@ -30,23 +30,26 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
 
+      - name: Collect groups from DTEK
+        run: npm run collect
       - name: Refresh OSM buildings (weekly, or when asked)
         if: github.event.inputs.refresh_osm == 'true' || hashFiles('data/osm.json') == ''
         run: npm run osm
+        continue-on-error: true
       - name: Refresh OSM buildings on Mondays
         if: github.event_name == 'schedule' && hashFiles('data/osm.json') != ''
         run: |
           if [ "$(date -u +%u)" = "1" ]; then npm run osm || echo "OSM refresh failed, keeping old file"; fi
 
-      - name: Collect groups from DTEK
-        run: npm run collect
       - name: Build map layer
+        if: hashFiles('data/osm.json') != ''
         run: npm run build
 
       - name: Commit changes
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p data site/data
           git add data site/data
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Оновлення даних $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M')"

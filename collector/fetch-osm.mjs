@@ -4,36 +4,53 @@
 import fs from 'node:fs/promises';
 
 const BBOX = '50.315,30.890,50.390,31.015'; // south,west,north,east around Boryspil
-const QUERY = `[out:json][timeout:180];(way["building"](${BBOX});node["addr:housenumber"](${BBOX});way["highway"]["name"](${BBOX}););out geom;`;
+// Three small queries instead of one big one: public Overpass servers often reject heavy requests.
+const QUERIES = {
+  buildings: `[out:json][timeout:120];way["building"](${BBOX});out geom;`,
+  addrNodes: `[out:json][timeout:60];node["addr:housenumber"](${BBOX});out;`,
+  streets: `[out:json][timeout:60];way["highway"]["name"](${BBOX});out geom;`,
+};
 const MIRRORS = [
+  'https://lz4.overpass-api.de/api/interpreter',
+  'https://z.overpass-api.de/api/interpreter',
   'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
+const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
 
-async function query() {
-  for (const url of MIRRORS) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
+async function query(q) {
+  for (let round = 1; round <= 3; round++) {
+    for (const url of MIRRORS) {
       try {
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'boryspil-svitlo-map' },
-          body: 'data=' + encodeURIComponent(QUERY),
+          body: 'data=' + encodeURIComponent(q),
+          signal: AbortSignal.timeout(180000),
         });
+        const text = await res.text();
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return await res.json();
+        return JSON.parse(text);
       } catch (e) {
-        console.warn(`${url}: ${e.message}`);
-        await new Promise((z) => setTimeout(z, 10000));
+        console.warn(`round ${round} ${url}: ${e.message.slice(0, 100)}`);
+        await sleep(5000);
       }
     }
+    await sleep(30000 * round);
   }
   throw new Error('All Overpass mirrors failed');
 }
 
-const data = await query();
+const elements = [];
+for (const [name, q] of Object.entries(QUERIES)) {
+  const data = await query(q);
+  console.log(`${name}: ${data.elements.length} elements`);
+  elements.push(...data.elements);
+}
+const data = { elements };
 const out = { updated: new Date().toISOString(), buildings: [], addrNodes: [], streets: [] };
 for (const e of data.elements) {
   if (e.type === 'way' && e.tags?.building && e.geometry) {
