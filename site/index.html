@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Світло Бориспіль: черги відключень на карті</title>
+  <meta name="description" content="Карта Борисполя: у якій черзі відключень світла кожен будинок і чи є зараз світло за графіком ДТЕК.">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <h1>Світло Бориспіль</h1>
+    <div class="modes" role="tablist">
+      <button id="mode-groups" class="active" role="tab">Черги</button>
+      <button id="mode-now" role="tab">Зараз за графіком</button>
+    </div>
+    <form id="search" autocomplete="off">
+      <input id="street" list="streets" placeholder="Вулиця" aria-label="Вулиця">
+      <datalist id="streets"></datalist>
+      <input id="house" placeholder="Буд." aria-label="Номер будинку" size="5">
+      <button type="submit">Знайти</button>
+    </form>
+  </header>
+  <div id="map"></div>
+  <aside id="panel">
+    <div id="result" hidden></div>
+    <div id="legend"></div>
+    <div id="status"></div>
+    <p class="note">
+      Неофіційний проєкт. Черги взято з <a href="https://www.dtek-krem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайту ДТЕК КРЕМ</a>,
+      графіки з <a href="https://github.com/Baskerville42/outage-data-ua" target="_blank" rel="noopener">outage-data-ua</a>,
+      будинки з © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>.
+      Оперативні зміни графіка: <a href="https://t.me/electronewsboryspil" target="_blank" rel="noopener">ElectroNews Бориспіль</a> у Telegram.
+      Будинки з пунктирною рамкою та точки розміщено приблизно, пунктирні лінії означають вулиці, де місце будинку невідоме. Перевіряйте свою адресу на сайті ДТЕК.
+    </p>
+  </aside>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>

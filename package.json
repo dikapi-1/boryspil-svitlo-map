@@ -1,0 +1,15 @@
+{
+  "name": "boryspil-svitlo-map",
+  "private": true,
+  "type": "module",
+  "description": "Карта черг відключень світла Борисполя",
+  "scripts": {
+    "osm": "node collector/fetch-osm.mjs",
+    "collect": "node collector/collect-groups.mjs",
+    "build": "node collector/build-map.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright": "1.49.1"
+  }
+}

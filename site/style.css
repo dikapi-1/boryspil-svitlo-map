@@ -1,0 +1,38 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1d1d1f; }
+body { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr 320px; grid-template-areas: "bar bar" "map panel"; }
+.bar { grid-area: bar; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid #ddd; background: #fff; }
+.bar h1 { font-size: 17px; margin: 0 8px 0 0; }
+.modes { display: flex; border: 1px solid #ccc; border-radius: 8px; overflow: hidden; }
+.modes button { border: 0; background: #fff; padding: 6px 12px; cursor: pointer; font: inherit; }
+.modes button.active { background: #1d1d1f; color: #fff; }
+#search { display: flex; gap: 6px; margin-left: auto; }
+#search input, #search button { font: inherit; padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; }
+#search #street { width: 220px; }
+#search button { background: #1d1d1f; color: #fff; border-color: #1d1d1f; cursor: pointer; }
+#map { grid-area: map; }
+#panel { grid-area: panel; overflow: auto; padding: 12px; border-left: 1px solid #ddd; background: #fafafa; }
+#legend .item { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 6px; cursor: pointer; user-select: none; }
+#legend .item:hover { background: #eee; }
+#legend .item.off { opacity: .35; }
+#legend .sw { width: 16px; height: 16px; border-radius: 4px; flex: none; border: 1px solid rgba(0,0,0,.2); }
+#legend .count { margin-left: auto; color: #777; font-variant-numeric: tabular-nums; }
+#legend h2, #result h2 { font-size: 14px; margin: 0 0 6px; }
+#status { margin-top: 12px; color: #555; font-size: 12px; white-space: pre-line; }
+#result { margin-bottom: 14px; padding: 10px; border-radius: 8px; background: #fff; border: 1px solid #ddd; }
+.note { color: #777; font-size: 12px; margin-top: 16px; }
+.hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 1px; margin: 4px 0 2px; }
+.hours span { height: 12px; border-radius: 2px; }
+.hours span.now { outline: 2px solid #1d1d1f; outline-offset: -1px; }
+.hours-axis { display: flex; justify-content: space-between; font-size: 10px; color: #888; }
+.leaflet-popup-content { min-width: 220px; }
+.popup-addr { font-weight: 600; margin-bottom: 4px; }
+.approx { color: #a06000; font-size: 12px; }
+@media (max-width: 760px) {
+  body { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; grid-template-areas: "bar" "map" "panel"; }
+  #panel { max-height: 38vh; border-left: 0; border-top: 1px solid #ddd; }
+  #search { margin-left: 0; width: 100%; }
+  #search #street { flex: 1; width: auto; }
+}
+.houses { border-collapse: collapse; margin-top: 4px; width: 100%; }
+.houses td { padding: 1px 6px 1px 0; border-bottom: 1px solid #eee; }
