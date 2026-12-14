@@ -8,5 +8,5 @@
 // (worker/, deployed by .github/workflows/worker.yml). Empty hides the buttons and the map marks.
 window.SVITLO_CONFIG = {
   VISICOM_KEY: '',
-  REPORTS_URL: '',
+  REPORTS_URL: 'https://svitlo-reports.dikapichan.workers.dev',
 };
