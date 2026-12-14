@@ -414,8 +414,23 @@ function featureColor(f) {
   return GROUP_COLORS[g[0]] || '#9e9e9e';
 }
 
+// Grey for buildings of other groups while one group is highlighted.
+const MUTED = '#c4c4ca';
+
+/**
+ * Groups to highlight (others turn grey): the one tapped in the legend, else the group whose card
+ * is open, else the saved "my group" while nothing else is selected. "Показати всі" turns it off.
+ */
+function focusGroups() {
+  if (state.solo) return [state.solo];
+  if (state.unfocus) return null;
+  if (state.sel?.kind === 'group') return [state.sel.group];
+  if (!state.sel && state.my?.kind === 'group') return [state.my.group];
+  return null;
+}
+
 function isVisible(f) {
-  return !state.solo || f.properties.g.includes(state.solo);
+  return !state.focus || f.properties.g.some((g) => state.focus.includes(g));
 }
 
 /** A darker shade of a colour, for building outlines. */
@@ -428,17 +443,17 @@ function darken(hex, k = 0.3) {
 function styleFor(f) {
   const z = map.getZoom();
   const vis = isVisible(f);
-  const col = featureColor(f);
+  const col = vis ? featureColor(f) : MUTED;
   if (f.properties.q === 'street') {
     const weight = z <= 13 ? 1.5 : z === 14 ? 2.5 : z === 15 ? 3.5 : 5;
-    return { color: col, weight, opacity: vis ? (z <= 14 ? 0.6 : 0.75) : 0.05, dashArray: null, lineCap: 'round', lineJoin: 'round' };
+    return { color: col, weight, opacity: vis ? (z <= 14 ? 0.6 : 0.75) : 0.45, dashArray: null, lineCap: 'round', lineJoin: 'round' };
   }
   const approx = f.properties.q !== 'exact';
   if (f.geometry.type === 'Point') {
     return {
       radius: z <= 13 ? 2 : z === 14 ? 3 : z === 15 ? 4 : z === 16 ? 5 : 6,
       color: '#fff', weight: z <= 14 ? 0.5 : 1, dashArray: null,
-      fillColor: col, fillOpacity: vis ? 0.9 : 0.04, opacity: vis ? 0.9 : 0.05,
+      fillColor: col, fillOpacity: vis ? 0.9 : 0.55, opacity: vis ? 0.9 : 0.5,
     };
   }
   return {
@@ -446,13 +461,26 @@ function styleFor(f) {
     weight: z >= 17 ? 1 : 0.5,
     dashArray: approx && z >= 16 ? '3 2' : null,
     fillColor: col,
-    fillOpacity: vis ? (approx ? 0.7 : 0.85) : 0.04,
-    opacity: vis ? 0.9 : 0.05,
+    fillOpacity: vis ? (approx ? 0.7 : 0.85) : 0.45,
+    opacity: vis ? 0.9 : 0.5,
   };
+}
+
+/** Group zones: strong over the whole town, fading out as buildings become readable. */
+function zoneStyle(f) {
+  const z = map.getZoom();
+  const base = z <= 12 ? 0.42 : z === 13 ? 0.34 : z === 14 ? 0.22 : z === 15 ? 0.1 : 0;
+  const g = f.properties.g;
+  const vis = !state.focus || state.focus.includes(g);
+  const col = !vis ? MUTED : state.mode === 'now' ? slotState(g).color : GROUP_COLORS[g] || '#9e9e9e';
+  return { stroke: false, fillColor: col, fillOpacity: vis ? base : base * 0.6, interactive: base > 0 };
 }
 
 function restyle() {
   if (!state.layer) return;
+  state.focus = focusGroups();
+  state.focusKey = String(state.focus);
+  if (state.zones) state.zones.eachLayer((l) => l.setStyle(zoneStyle(l.feature)));
   state.layer.eachLayer((l) => { if (l.setStyle) l.setStyle(styleFor(l.feature)); });
   renderLegend();
 }
@@ -549,7 +577,7 @@ function placeCard(sel) {
   const isMy = sameAs(sel, state.my);
   const groups = sel.groups;
   const title = sel.kind === 'group' ? `Черга ${sel.group}` : escapeHtml(sel.title);
-  const label = isMy ? '★ Моя адреса' : sel.kind === 'group' ? 'Черга' : 'Адреса';
+  const label = isMy ? (sel.kind === 'group' ? '★ Моя черга' : '★ Моя адреса') : sel.kind === 'group' ? 'Черга' : 'Адреса';
   const saveable = sel.kind === 'group' || (sel.kind === 'addr' && sel.street);
   let actions = '';
   if (saveable) {
@@ -726,10 +754,12 @@ function setSelMarker(ll) {
 
 function select(sel) {
   state.sel = sel;
+  if (sel?.kind === 'group') state.unfocus = false;
   if (!sel || sel.kind === 'group') setSelMarker(null);
   if (sel?.kind === 'addr') history.replaceState(null, '', `#${encodeURIComponent(`${sel.street}|${sel.house}`)}`);
   else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   renderCards();
+  if (String(focusGroups()) !== state.focusKey) restyle();
 }
 
 function streetHouses(f) {
@@ -842,12 +872,12 @@ function renderLegend() {
   if (state.mode === 'groups') {
     el.innerHTML = `<div class="lgrid">${GROUPS.map((g) => {
       const ns = slotState(g);
-      const cls = state.solo ? (state.solo === g ? 'solo' : 'off') : '';
+      const cls = state.focus ? (state.focus.includes(g) ? 'solo' : 'off') : '';
       return `<div class="litem ${cls}" role="button" tabindex="0" data-g="${g}" style="--gc:${GROUP_COLORS[g]};--sc:${ns.color}" title="Черга ${g}: зараз ${ns.label.toLowerCase()}">
         <span class="sw"></span>${g}<span class="now"></span></div>`;
     }).join('')}</div>
-    <div class="lhint"><span>${state.solo ? `Показано лише чергу ${state.solo}` : 'Торкніться черги, щоб показати лише її. Крапка: чи є світло зараз.'}</span>
-    ${state.solo ? '<button type="button" data-all>Показати всі</button>' : ''}</div>`;
+    <div class="lhint"><span>${state.focus ? `Виділено ${state.focus.length > 1 ? 'черги' : 'чергу'} ${state.focus.join(', ')}, інші сірі` : 'Торкніться черги, щоб виділити лише її. Крапка: чи є світло зараз.'}</span>
+    ${state.focus ? '<button type="button" data-all>Показати всі</button>' : ''}</div>`;
   } else {
     const n = kyivNow();
     const from = hhmm(nowSlot()), to = hhmm(nowSlot() + 1);
@@ -867,7 +897,7 @@ $('legend').addEventListener('change', (e) => {
 });
 $('legend').addEventListener('click', (e) => {
   if (e.target.closest('label')) return;
-  if (e.target.closest('[data-all]')) { state.solo = null; restyle(); return; }
+  if (e.target.closest('[data-all]')) { state.solo = null; state.unfocus = true; restyle(); return; }
   const it = e.target.closest('.litem');
   if (!it) return;
   state.solo = state.solo === it.dataset.g ? null : it.dataset.g;
@@ -1403,8 +1433,9 @@ function refresh() { restyle(); renderCards(); renderNews(); }
 (async function init() {
   layoutTop();
   if (MOBILE.matches) closeSheet();
-  const [geo, groupsData, meta, schedule] = await Promise.all([
+  const [geo, zones, groupsData, meta, schedule] = await Promise.all([
     fetch('data/map.geojson').then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
+    fetch('data/zones.geojson').then((r) => r.json()).catch(() => null),
     fetch('data/groups.json').then((r) => r.json()).catch(() => null),
     fetch('data/meta.json').then((r) => r.json()).catch(() => null),
     loadSchedule(),
@@ -1413,6 +1444,14 @@ function refresh() { restyle(); renderCards(); renderNews(); }
   state.groupsData = groupsData || { streets: {} };
   state.meta = meta;
 
+  // Zones go first so buildings are drawn on top of them; a tap on a zone opens its group.
+  state.focus = focusGroups();
+  if (zones) {
+    state.zones = L.geoJSON(zones, { style: zoneStyle }).addTo(map);
+    state.zones.eachLayer((l) => l.on('click', () => {
+      if (map.getZoom() > 14) return; // zones are faint or hidden up close: a tap there means nothing
+      select({ kind: 'group', group: l.feature.properties.g, groups: [l.feature.properties.g] }); openSheet(); }));
+  }
   state.layer = L.geoJSON(geo, {
     style: styleFor,
     smoothFactor: 1.5, // simpler outlines to draw; invisible at these sizes
@@ -1423,10 +1462,10 @@ function refresh() { restyle(); renderCards(); renderNews(); }
     },
   }).addTo(map);
   restyle();
-  // Line widths and dot sizes change only between zoom 13 and 17: no need to restyle every building on each zoom.
+  // Line widths, dot sizes and zone shading change only between zoom 12 and 17: no need to restyle every building on each zoom.
   let zoomClass = map.getZoom();
   map.on('zoomend', () => {
-    const zc = Math.max(13, Math.min(17, map.getZoom()));
+    const zc = Math.max(12, Math.min(17, map.getZoom()));
     if (zc !== zoomClass) { zoomClass = zc; restyle(); }
     drawReports();
   });
