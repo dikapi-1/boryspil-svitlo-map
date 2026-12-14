@@ -2,41 +2,79 @@
 <html lang="uk">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Світло Бориспіль: черги відключень на карті</title>
-  <meta name="description" content="Карта Борисполя: у якій черзі відключень світла кожен будинок і чи є зараз світло за графіком ДТЕК.">
+  <meta name="description" content="Карта Борисполя: у якій черзі відключень світла кожен будинок, чи є зараз світло за графіком ДТЕК і коли наступне відключення.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffc928'/%3E%3Cpath d='M18 3 7 18h7l-2 11 11-15h-7z' fill='%231d1d1f'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="bar">
-    <h1>Світло Бориспіль</h1>
-    <div class="modes" role="tablist">
-      <button id="mode-groups" class="active" role="tab">Черги</button>
-      <button id="mode-now" role="tab">Зараз за графіком</button>
+  <div id="map" aria-label="Карта черг"></div>
+
+  <div id="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">⚡</span>
+      <div>
+        <h1>Світло Бориспіль</h1>
+        <div class="tagline">Черги відключень і графік ДТЕК на карті</div>
+      </div>
     </div>
-    <form id="search" autocomplete="off">
-      <input id="street" list="streets" placeholder="Вулиця" aria-label="Вулиця">
-      <datalist id="streets"></datalist>
-      <input id="house" placeholder="Буд." aria-label="Номер будинку" size="5">
-      <button type="submit">Знайти</button>
+    <form id="search" autocomplete="off" role="search">
+      <div class="search-box">
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" enterkeyhint="search" placeholder="Вулиця і номер будинку" aria-label="Вулиця і номер будинку"
+          role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugg" spellcheck="false">
+        <button type="button" id="q-clear" aria-label="Очистити" hidden>×</button>
+      </div>
+      <ul id="sugg" role="listbox" hidden></ul>
     </form>
-  </header>
-  <div id="map"></div>
-  <aside id="panel">
-    <div id="result" hidden></div>
-    <div id="legend"></div>
-    <div id="status"></div>
-    <p class="note">
-      Неофіційний проєкт. Черги взято з <a href="https://www.dtek-krem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайту ДТЕК КРЕМ</a>,
-      графіки з <a href="https://github.com/Baskerville42/outage-data-ua" target="_blank" rel="noopener">outage-data-ua</a>,
-      будинки з © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>
-      і частина адрес з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA</a>)<span id="visicom-credit" hidden>,
-      пошук адрес: <a href="https://api.visicom.ua" target="_blank" rel="noopener">Картографічні дані © АТ «Візіком»</a></span>.
-      Оперативні зміни графіка: <a href="https://t.me/electronewsboryspil" target="_blank" rel="noopener">ElectroNews Бориспіль</a> у Telegram.
-      Будинки з пунктирною рамкою та точки розміщено приблизно, пунктирні лінії означають вулиці, де місце будинку невідоме. Перевіряйте свою адресу на сайті ДТЕК.
-    </p>
+    <button type="button" id="locate" title="Де я зараз" aria-label="Знайти мій будинок за геолокацією">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>
+    </button>
+  </div>
+
+  <aside id="sheet" class="peek" aria-label="Інформація">
+    <button type="button" id="handle" aria-label="Розгорнути або згорнути панель"><span></span></button>
+    <div id="sheet-body">
+      <div id="notice" hidden></div>
+      <section id="cards"><div class="loading">Завантаження даних…</div></section>
+
+      <section id="legend-box">
+        <div class="section-head">
+          <h2>На карті</h2>
+          <div class="seg" role="tablist" aria-label="Що показувати кольором">
+            <button type="button" id="mode-groups" class="active" role="tab" aria-selected="true">Черги</button>
+            <button type="button" id="mode-now" role="tab" aria-selected="false">Світло зараз</button>
+          </div>
+        </div>
+        <div id="legend"></div>
+        <div class="shapes">
+          <span><i class="shape solid"></i>будинок</span>
+          <span><i class="shape dashed"></i>місце приблизне</span>
+          <span><i class="shape line"></i>вулиця, будинки не знайдено</span>
+        </div>
+      </section>
+
+      <details id="about">
+        <summary>Про дані та джерела</summary>
+        <div id="status"></div>
+        <p>
+          Неофіційний проєкт. Черги взято з <a href="https://www.dtek-krem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайту ДТЕК КРЕМ</a>,
+          графіки з <a href="https://github.com/Baskerville42/outage-data-ua" target="_blank" rel="noopener">outage-data-ua</a>,
+          будинки з © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>
+          і частина адрес з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noopener">CC BY-SA</a>)<span id="visicom-credit" hidden>,
+          пошук адрес: <a href="https://api.visicom.ua" target="_blank" rel="noopener">Картографічні дані © АТ «Візіком»</a></span>.
+        </p>
+        <p>
+          Оперативні зміни графіка: <a href="https://t.me/electronewsboryspil" target="_blank" rel="noopener">ElectroNews Бориспіль</a> у Telegram.
+          Графік може змінитися будь-коли, тож перевіряйте свою адресу на сайті ДТЕК.
+        </p>
+      </details>
+    </div>
   </aside>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
