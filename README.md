@@ -11,7 +11,7 @@
 |---|---|---|
 | Черга кожного будинку | сайт [ДТЕК КРЕМ](https://www.dtek-krem.com.ua/ua/shutdowns), форма «Перевірка за адресою» | раз на добу |
 | Погодинний графік черг | [outage-data-ua](https://github.com/Baskerville42/outage-data-ua) (`kyiv-region.json`), запасний варіант `site/data/schedule.json` | сайт читає при відкритті й кожні 15 хв |
-| Контури будинків і адреси | © [OpenStreetMap](https://www.openstreetmap.org/copyright) через Overpass API | раз на тиждень |
+| Контури будинків і адреси | © [OpenStreetMap](https://www.openstreetmap.org/copyright) через Overpass API | раз на добу |
 
 Сайт ДТЕК захищений від ботів, тому збирач відкриває сторінку в headless Chromium (Playwright)
 і робить ті самі запити, що й форма на сайті: `POST /ua/ajax` з `method=getHomeNum`.
@@ -38,6 +38,7 @@
 Ключ зберігається як секрет репозиторію `VISICOM_KEY` (Settings → Secrets and variables → Actions) і підставляється в `site/config.js` під час публікації. На самому сайті він усе одно видимий, тож обмежте його в кабінеті Visicom доменом `dikapi-1.github.io`.
 
 Що краще адреси заповнені в OpenStreetMap, то точніша карта: додаючи адреси будинків в OSM, ви покращуєте й цю карту.
+У спливному вікні кожного будинку є посилання на редактор OSM у цьому місці; будинки з OSM оновлюються щодня.
 Список адрес, які не вдалося розмістити зовсім, лежить у `data/unplaced.json`.
 
 ## Структура
@@ -57,7 +58,7 @@ site/                          статичний сайт (Leaflet), публі
 ```bash
 npm ci
 npx playwright install chromium
-npm run osm       # раз на тиждень
+npm run osm       # раз на добу
 npm run collect   # ~12 хв; --limit 5 для швидкої перевірки
 npm run build
 npx serve site    # або будь-який статичний сервер

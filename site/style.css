@@ -36,3 +36,4 @@ body { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr 3
 }
 .houses { border-collapse: collapse; margin-top: 4px; width: 100%; }
 .houses td { padding: 1px 6px 1px 0; border-bottom: 1px solid #eee; }
+.osm-help { margin-top: 8px; padding-top: 6px; border-top: 1px solid #eee; font-size: 12px; }
