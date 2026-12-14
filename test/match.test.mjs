@@ -66,3 +66,23 @@ test('Wikimapia outlines give addresses; OSM addresses win', () => {
   assert.equal(features.find((f) => f.properties.a === 'вул. Гоголя 5').properties.src, 'wm');
   assert.equal(features.find((f) => f.properties.a === 'вул. Гоголя 7').properties.src, undefined);
 });
+
+test('street numbers are spread over the stretch where buildings stand, by rank on each side', async () => {
+  const { makeLine, rankModel } = await import('../lib/street-line.mjs');
+  // A straight 1 km street going east; buildings stand only on its first 400 m.
+  const line = makeLine([[50.35, 30.9], [50.35, 30.9 + 1000 / (111320 * Math.cos((50.35 * Math.PI) / 180))]]);
+  const spans = { 1: [0, 400], '-1': [0, 400] };
+  const m = rankModel(line, [], [1, 3, 5, 7, 9, 2, 4, 6], true, spans);
+  assert.ok(Math.abs(m.at(1).s - 0) < 1);
+  assert.ok(Math.abs(m.at(9).s - 400) < 1);
+  assert.ok(Math.abs(m.at(5).s - 200) < 1);
+  assert.ok(Math.abs(m.at(6).s - 400) < 1);
+  assert.equal(m.at(1).side, 1); // odd numbers on the left
+  assert.equal(m.at(2).side, -1);
+  // One known house: numbers before it fill the stretch up to it, the rest go on to the end.
+  // It also decides the direction: here numbers must grow eastwards, against the usual rule.
+  const one = rankModel(line, [{ n: 3, s: 120, side: 1 }], [1, 3, 5, 7, 9], false, spans);
+  assert.ok(Math.abs(one.at(1).s - 0) < 1);
+  assert.ok(Math.abs(one.at(5).s - 213.3) < 1);
+  assert.ok(Math.abs(one.at(9).s - 400) < 1);
+});
