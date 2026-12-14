@@ -41,36 +41,83 @@ const state = {
   sel: null, selMarker: null, meMarker: null, my: loadMy(),
 };
 
-const map = L.map('map', { preferCanvas: true, zoomControl: false }).setView([50.352, 30.955], 14);
-L.control.zoom({ position: 'topright' }).addTo(map);
-setupBasemap();
+// The map is MapLibre GL: buildings, streets and zones are drawn on the GPU together with the
+// basemap, which keeps zooming smooth on phones and allows tilting the map for 3D buildings.
+const THEME_KEY = 'svitlo.theme';
+const theme = { pref: (() => { try { return localStorage.getItem(THEME_KEY) || 'auto'; } catch (e) { return 'auto'; } })() };
+const DARK_MQ = window.matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => (theme.pref === 'auto' ? DARK_MQ.matches : theme.pref === 'dark');
+document.documentElement.dataset.theme = isDark() ? 'dark' : 'light';
 
-/**
- * Calm vector basemap from OpenFreeMap (free, no key). Labels go in a separate layer above the
- * coloured buildings so street names stay readable. Falls back to greyed OSM tiles without WebGL.
- */
-async function setupBasemap() {
-  const attribution = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>, дані © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+const BLANK_STYLE = { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#f2f3f0' } }] };
+const map = new maplibregl.Map({
+  container: 'map', style: BLANK_STYLE, center: [30.955, 50.352], zoom: 14, minZoom: 10, maxZoom: 19.5,
+  maxPitch: 60, dragRotate: false, pitchWithRotate: false, attributionControl: false,
+  pixelRatio: Math.min(window.devicePixelRatio || 1, 2), fadeDuration: 0,
+});
+map.touchZoomRotate.disableRotation();
+map.keyboard.disableRotation();
+map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>, дані © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }), 'bottom-right');
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+const mapReady = new Promise((resolve) => map.once('load', resolve));
+const baseStyles = {};
+
+/** Positron basemap from OpenFreeMap (free, no key), with Ukrainian names; a dark version is derived from it. */
+async function baseStyle(dark) {
+  const k = dark ? 'dark' : 'light';
+  if (baseStyles[k]) return baseStyles[k];
+  let style;
   try {
-    const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
-    if (!window.maplibregl || !L.maplibreGL || !gl) throw new Error('no WebGL');
-    const style = await (await fetch('https://tiles.openfreemap.org/styles/positron')).json();
+    style = await (await fetch('https://tiles.openfreemap.org/styles/positron')).json();
     const uk = ['coalesce', ['get', 'name:uk'], ['get', 'name']];
-    // Ukrainian names only (the style shows Latin and local names); road number shields keep their ref.
     for (const l of style.layers) if (l.type === 'symbol' && /"name/.test(JSON.stringify(l.layout?.['text-field'] || ''))) l.layout['text-field'] = uk;
-    map.createPane('labels');
-    map.getPane('labels').style.zIndex = 450;
-    map.getPane('labels').style.pointerEvents = 'none';
-    // Phones have 3x screens: drawing the basemap at 2x looks the same and is more than twice as fast.
-    const gl2 = { interactive: false, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), fadeDuration: 0 };
-    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type !== 'symbol') }, attribution, ...gl2 }).addTo(map);
-    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type === 'symbol') }, pane: 'labels', ...gl2 }).addTo(map);
   } catch (e) {
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, className: 'muted-tiles',
-      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-    }).addTo(map);
+    style = JSON.parse(JSON.stringify(BLANK_STYLE)); // offline or blocked: the data still shows
   }
+  if (dark) style = darkStyle(style);
+  baseStyles[k] = style;
+  return style;
+}
+
+/* Dark theme: every colour of the light basemap with its lightness turned over, hue kept. */
+function parseColor(c) {
+  let m = /^#([0-9a-f]{3,8})$/i.exec(c);
+  if (m) {
+    let h = m[1];
+    if (h.length <= 4) h = h.split('').map((x) => x + x).join('');
+    const n = (i) => parseInt(h.slice(i, i + 2), 16);
+    return [n(0), n(2), n(4), h.length === 8 ? n(6) / 255 : 1];
+  }
+  m = /^rgba?\(([^)]+)\)$/i.exec(c);
+  if (m) { const p = m[1].split(',').map((x) => parseFloat(x)); return [p[0], p[1], p[2], p[3] ?? 1]; }
+  m = /^hsla?\(([^)]+)\)$/i.exec(c);
+  if (m) {
+    const [h, sat, l, a = 1] = m[1].split(',').map((x) => parseFloat(x));
+    const S = sat / 100, Lh = l / 100, k = (n) => (n + h / 30) % 12, A = S * Math.min(Lh, 1 - Lh);
+    const f = (n) => Lh - A * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+    return [f(0) * 255, f(8) * 255, f(4) * 255, a];
+  }
+  return null;
+}
+function invertColor(c) {
+  const p = parseColor(c);
+  if (!p) return c;
+  const [r, g, b] = p.map((v, i) => (i < 3 ? v / 255 : v));
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  // Light greys become dark blue-greys; text stays readable.
+  const nl = Math.min(0.92, Math.max(0.08, 1.02 - l * 0.92));
+  const sc = l === 0 || l === 1 ? 0 : (max - min) / (1 - Math.abs(2 * l - 1));
+  let h = 0;
+  if (max !== min) h = max === r ? ((g - b) / (max - min)) % 6 : max === g ? (b - r) / (max - min) + 2 : (r - g) / (max - min) + 4;
+  const hue = sc < 0.08 ? 220 : Math.round(h * 60 + 360) % 360;
+  const sat = sc < 0.08 ? 12 : Math.round(sc * 60);
+  return `hsla(${hue}, ${sat}%, ${Math.round(nl * 100)}%, ${p[3]})`;
+}
+function darkStyle(style) {
+  const walk = (v) => (typeof v === 'string' ? (parseColor(v) ? invertColor(v) : v) : Array.isArray(v) ? v.map(walk) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+  const out = JSON.parse(JSON.stringify(style));
+  for (const l of out.layers) if (l.paint) l.paint = walk(l.paint);
+  return out;
 }
 
 const $ = (id) => document.getElementById(id);
@@ -404,16 +451,6 @@ function renderSources() {
 
 /* ---------- map styling ---------- */
 
-function featureColor(f) {
-  const g = f.properties.g;
-  if (state.mode === 'now') {
-    const out = featureOutage(f);
-    if (out) return isEmergency(out.reason) ? EMERGENCY.color : SLOT.off.color;
-    return worstNow(g).color;
-  }
-  return GROUP_COLORS[g[0]] || '#9e9e9e';
-}
-
 // Grey for buildings of other groups while one group is highlighted.
 const MUTED = '#c4c4ca';
 
@@ -429,61 +466,224 @@ function focusGroups() {
   return null;
 }
 
-function isVisible(f) {
-  return !state.focus || f.properties.g.some((g) => state.focus.includes(g));
-}
+const featById = (id) => state.feats?.[id];
 
-/** A darker shade of a colour, for building outlines. */
-function darken(hex, k = 0.3) {
-  const n = parseInt(hex.slice(1), 16);
-  return `#${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v * (1 - k)).toString(16).padStart(2, '0')).join('')}`;
-}
+const EMPTY_FC = { type: 'FeatureCollection', features: [] };
+// Width and size by zoom: thin and quiet over the whole town, clear up close.
+const zoomed = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops];
 
-// Lines, dots and outlines grow with zoom: thin and quiet over the whole town, clear up close.
-function styleFor(f) {
-  const z = map.getZoom();
-  const vis = isVisible(f);
-  const col = vis ? featureColor(f) : MUTED;
-  if (f.properties.q === 'street') {
-    const weight = z <= 13 ? 1.5 : z === 14 ? 2.5 : z === 15 ? 3.5 : 5;
-    return { color: col, weight, opacity: vis ? (z <= 14 ? 0.6 : 0.75) : 0.45, dashArray: null, lineCap: 'round', lineJoin: 'round' };
+/** Colour expression: each distinct set of groups ("3.2,5.1") gets the colour featureColor would give it. */
+function colorExpr() {
+  const pairs = [];
+  for (const gk of state.groupKeys || []) {
+    const g = gk.split(',');
+    const vis = !state.focus || g.some((x) => state.focus.includes(x));
+    const col = !vis ? MUTED : state.mode === 'now' ? worstNow(g).color : GROUP_COLORS[g[0]] || '#9e9e9e';
+    pairs.push(gk, col);
   }
-  const approx = f.properties.q !== 'exact';
-  if (f.geometry.type === 'Point') {
-    return {
-      radius: z <= 13 ? 2 : z === 14 ? 3 : z === 15 ? 4 : z === 16 ? 5 : 6,
-      color: '#fff', weight: z <= 14 ? 0.5 : 1, dashArray: null,
-      fillColor: col, fillOpacity: vis ? 0.9 : 0.55, opacity: vis ? 0.9 : 0.5,
-    };
+  const base = pairs.length ? ['match', ['get', 'gk'], ...pairs, '#9e9e9e'] : '#9e9e9e';
+  // Outages DTEK reports at the address (only in "power now" mode): feature-state "out" 1 = emergency, 2 = other.
+  return ['case', ['==', ['feature-state', 'out'], 1], EMERGENCY.color, ['==', ['feature-state', 'out'], 2], SLOT.off.color, base];
+}
+function focusExpr() {
+  if (!state.focus) return true;
+  return ['any', ...state.focus.map((g) => ['in', g, ['get', 'gs']])];
+}
+const ifFocus = (a, b) => ['case', focusExpr(), a, b];
+
+function zoneColorExpr() {
+  const pairs = [];
+  for (const g of GROUPS) {
+    const vis = !state.focus || state.focus.includes(g);
+    pairs.push(g, !vis ? MUTED : state.mode === 'now' ? slotState(g).color : GROUP_COLORS[g]);
   }
-  return {
-    color: darken(col),
-    weight: z >= 17 ? 1 : 0.5,
-    dashArray: approx && z >= 16 ? '3 2' : null,
-    fillColor: col,
-    fillOpacity: vis ? (approx ? 0.7 : 0.85) : 0.45,
-    opacity: vis ? 0.9 : 0.5,
-  };
+  return ['match', ['get', 'g'], ...pairs, '#9e9e9e'];
 }
 
-/** Group zones: strong over the whole town, fading out as buildings become readable. */
-function zoneStyle(f) {
-  const z = map.getZoom();
-  const base = z <= 12 ? 0.42 : z === 13 ? 0.34 : z === 14 ? 0.22 : z === 15 ? 0.1 : 0;
-  const g = f.properties.g;
-  const vis = !state.focus || state.focus.includes(g);
-  const col = !vis ? MUTED : state.mode === 'now' ? slotState(g).color : GROUP_COLORS[g] || '#9e9e9e';
-  return { stroke: false, fillColor: col, fillOpacity: vis ? base : base * 0.6, interactive: base > 0 };
+/** Our layers, inserted under the basemap's labels so street names stay readable. */
+function addDataLayers() {
+  if (map.getSource('data')) return;
+  const before = map.getStyle().layers.find((l) => l.type === 'symbol')?.id;
+  map.addSource('zones', { type: 'geojson', data: state.zonesData || EMPTY_FC });
+  map.addSource('data', { type: 'geojson', data: state.geo || EMPTY_FC });
+  map.addSource('sel-line', { type: 'geojson', data: EMPTY_FC });
+  const add = (l) => map.addLayer(l, before);
+  const zoneFade = zoomed(12, 0.42, 13, 0.34, 14, 0.22, 15, 0.1, 16, 0);
+  add({ id: 'zones', type: 'fill', source: 'zones', maxzoom: 16, paint: { 'fill-color': '#999', 'fill-opacity': zoneFade, 'fill-antialias': false } });
+  add({ id: 'streets', type: 'line', source: 'data', filter: ['==', ['get', 'q'], 'street'], layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#999', 'line-width': zoomed(12, 1, 13, 1.5, 14, 2.5, 15, 3.5, 16, 5, 18, 7), 'line-opacity': 0.7 } });
+  add({ id: 'streets-hit', type: 'line', source: 'data', filter: ['==', ['get', 'q'], 'street'], paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 16 } });
+  add({ id: 'sel-line', type: 'line', source: 'sel-line', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1d1d1f', 'line-width': 9, 'line-opacity': 0.28 } });
+  const poly = ['==', ['geometry-type'], 'Polygon'];
+  add({ id: 'bld', type: 'fill', source: 'data', filter: poly, paint: { 'fill-color': '#999', 'fill-opacity': 0.85 } });
+  const outline = { 'line-color': 'rgba(0,0,0,.35)', 'line-width': zoomed(14, 0.3, 17, 1) };
+  add({ id: 'bld-line', type: 'line', source: 'data', filter: ['all', poly, ['==', ['get', 'q'], 'exact']], paint: outline });
+  // Buildings placed only approximately get a dashed outline up close.
+  add({ id: 'bld-line-approx', type: 'line', source: 'data', filter: ['all', poly, ['!=', ['get', 'q'], 'exact']], paint: { ...outline, 'line-dasharray': [3, 2] } });
+  add({ id: 'bld-3d', type: 'fill-extrusion', source: 'data', filter: poly, layout: { visibility: 'none' },
+    paint: { 'fill-extrusion-color': '#999', 'fill-extrusion-height': ['get', 'ht'], 'fill-extrusion-opacity': 0.92, 'fill-extrusion-vertical-gradient': true } });
+  add({ id: 'points', type: 'circle', source: 'data', filter: ['==', ['geometry-type'], 'Point'],
+    paint: { 'circle-color': '#999', 'circle-radius': zoomed(12, 1.5, 13, 2, 14, 3, 15, 4, 16, 5, 18, 7), 'circle-stroke-color': '#fff', 'circle-stroke-width': zoomed(13, 0.5, 15, 1) } });
+  set3d(state.is3d, false);
 }
 
 function restyle() {
-  if (!state.layer) return;
   state.focus = focusGroups();
   state.focusKey = String(state.focus);
-  if (state.zones) state.zones.eachLayer((l) => l.setStyle(zoneStyle(l.feature)));
-  state.layer.eachLayer((l) => { if (l.setStyle) l.setStyle(styleFor(l.feature)); });
+  if (map.getLayer('bld')) {
+    const col = colorExpr();
+    const dim = state.focus != null;
+    map.setPaintProperty('zones', 'fill-color', zoneColorExpr());
+    map.setPaintProperty('streets', 'line-color', col);
+    map.setPaintProperty('streets', 'line-opacity', dim ? ifFocus(0.75, 0.45) : 0.7);
+    map.setPaintProperty('bld', 'fill-color', col);
+    map.setPaintProperty('bld', 'fill-opacity', ifFocus(['case', ['==', ['get', 'q'], 'exact'], 0.85, 0.7], 0.45));
+    map.setPaintProperty('bld-3d', 'fill-extrusion-color', col);
+    map.setPaintProperty('points', 'circle-color', col);
+    map.setPaintProperty('points', 'circle-opacity', ifFocus(0.9, 0.55));
+    map.setPaintProperty('points', 'circle-stroke-color', isDark() ? '#1c1f26' : '#fff');
+    map.setPaintProperty('sel-line', 'line-color', isDark() ? '#ffffff' : '#1d1d1f');
+    map.setPaintProperty('sel-line', 'line-opacity', isDark() ? 0.35 : 0.28);
+    applyOutageStates();
+  }
   renderLegend();
 }
+
+/** In "power now" mode, buildings with an outage DTEK reports at their address get their own colour. */
+function applyOutageStates() {
+  const want = new Map();
+  if (state.mode === 'now' && state.outages.size) {
+    for (const f of state.feats || []) {
+      const o = featureOutage(f);
+      if (o) want.set(f.id, isEmergency(o.reason) ? 1 : 2);
+    }
+  }
+  for (const id of state.outageIds || []) if (!want.has(id)) map.setFeatureState({ source: 'data', id }, { out: 0 });
+  for (const [id, v] of want) map.setFeatureState({ source: 'data', id }, { out: v });
+  state.outageIds = [...want.keys()];
+}
+
+/* ---------- 3D ---------- */
+
+function set3d(on, animate = true) {
+  on = !!on;
+  state.is3d = on;
+  if (map.getLayer('bld-3d')) {
+    map.setLayoutProperty('bld-3d', 'visibility', on ? 'visible' : 'none');
+    map.setLayoutProperty('bld', 'visibility', on ? 'none' : 'visible');
+    map.setLayoutProperty('bld-line', 'visibility', on ? 'none' : 'visible');
+    map.setLayoutProperty('bld-line-approx', 'visibility', on ? 'none' : 'visible');
+  }
+  if (on) { map.dragRotate.enable(); map.touchZoomRotate.enableRotation(); map.touchPitch.enable(); } else {
+    map.dragRotate.disable(); map.touchZoomRotate.disableRotation();
+  }
+  if (animate) {
+    map.easeTo(on ? { pitch: 55, zoom: Math.max(map.getZoom(), 16), duration: 700 } : { pitch: 0, bearing: 0, duration: 500 });
+  }
+  const b = $('btn-3d');
+  if (b) { b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
+}
+
+/* ---------- light / dark ---------- */
+
+async function applyTheme() {
+  const dark = isDark();
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#16181d' : '#ffffff');
+  const b = $('btn-theme');
+  if (b) b.title = { auto: 'Тема: як у системі', light: 'Тема: світла', dark: 'Тема: темна' }[theme.pref];
+  const style = await baseStyle(dark);
+  if (state.styleDark === dark) return;
+  state.styleDark = dark;
+  await new Promise((resolve) => {
+    map.once('style.load', () => { addDataLayers(); restyle(); setSelLine(state.selLineFeature); resolve(); });
+    map.setStyle(style, { diff: false });
+  });
+}
+DARK_MQ.addEventListener?.('change', () => { if (theme.pref === 'auto') applyTheme(); });
+
+/* ---------- map helpers ---------- */
+
+/** A marker made of HTML (pins, residents' reports); it never takes clicks unless asked. */
+function pin(html, ll, anchor, offset = [0, 0]) {
+  const el = document.createElement('div');
+  el.innerHTML = html;
+  el.style.pointerEvents = 'none';
+  return new maplibregl.Marker({ element: el, anchor, offset }).setLngLat([ll.lng, ll.lat]).addTo(map);
+}
+
+/** Distance in metres between two {lat, lng}. */
+function distM(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function bboxOf(geom) {
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  const walk = (c) => {
+    if (typeof c[0] === 'number') {
+      if (c[0] < b[0]) b[0] = c[0]; if (c[1] < b[1]) b[1] = c[1];
+      if (c[0] > b[2]) b[2] = c[0]; if (c[1] > b[3]) b[3] = c[1];
+    } else c.forEach(walk);
+  };
+  walk(geom.coordinates);
+  return b;
+}
+
+/**
+ * Height for 3D: from OpenStreetMap (levels × 3 m) where mappers gave it, otherwise a guess by
+ * footprint: small houses are low, big blocks are tall (most of Boryspil has no levels in OSM).
+ */
+function buildingHeight(f) {
+  const l = Number(f.properties.l);
+  if (l > 0) return Math.min(l, 40) * 3 + 1;
+  const ring = f.geometry.coordinates[0];
+  const kx = 111320 * Math.cos((ring[0][1] * Math.PI) / 180), ky = 110540;
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += (ring[j][0] * kx) * (ring[i][1] * ky) - (ring[i][0] * kx) * (ring[j][1] * ky);
+  a = Math.abs(a / 2);
+  return a < 150 ? 5 : a < 600 ? 8 : a < 1500 ? 15 : 22;
+}
+
+const clickLayers = () => ['points', state.is3d ? 'bld-3d' : 'bld', 'streets-hit'].filter((l) => map.getLayer(l));
+
+/** A tap on the map: a building or street opens its card; on the whole-town view a zone opens its group. */
+function onMapClick(e) {
+  const pad = 4;
+  const box = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
+  const hit = map.queryRenderedFeatures(box, { layers: clickLayers() });
+  // Buildings and dots win over the street lines under them.
+  const f = hit.find((h) => h.layer.id !== 'streets-hit') || hit[0];
+  if (f && featById(f.id)) { selectFeature(featById(f.id)); return; }
+  if (map.getZoom() <= 14 && map.getLayer('zones')) {
+    const z = map.queryRenderedFeatures(e.point, { layers: ['zones'] })[0];
+    if (z) { select({ kind: 'group', group: z.properties.g, groups: [z.properties.g] }); openSheet(); }
+  }
+}
+
+/** Two buttons over the map: 3D buildings and the light / dark theme. */
+class ExtraControl {
+  onAdd() {
+    const c = document.createElement('div');
+    c.className = 'maplibregl-ctrl maplibregl-ctrl-group extra-ctrl';
+    c.innerHTML = '<button type="button" id="btn-3d" aria-pressed="false" title="Об’ємні будинки (3D)">3D</button>'
+      + '<button type="button" id="btn-theme" title="Тема"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18z" fill="currentColor"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>';
+    c.querySelector('#btn-3d').addEventListener('click', () => set3d(!state.is3d));
+    c.querySelector('#btn-theme').addEventListener('click', () => {
+      // auto → the opposite of what the system shows → the other one → auto
+      const order = DARK_MQ.matches ? ['auto', 'light', 'dark'] : ['auto', 'dark', 'light'];
+      theme.pref = order[(order.indexOf(theme.pref) + 1) % 3];
+      try { theme.pref === 'auto' ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, theme.pref); } catch (e) { /* private mode */ }
+      applyTheme();
+      toast({ auto: 'Тема як у системі', light: 'Світла тема', dark: 'Темна тема' }[theme.pref]);
+    });
+    return c;
+  }
+  onRemove() {}
+}
+map.addControl(new ExtraControl(), 'top-right');
 
 /* ---------- small helpers ---------- */
 
@@ -725,7 +925,7 @@ async function share(sel) {
  */
 function showOnMap(target, zoom) {
   setTimeout(() => {
-    const b = target instanceof L.LatLngBounds ? target : L.latLngBounds([target, target]);
+    const b = Array.isArray(target) ? target : [target.lng, target.lat, target.lng, target.lat];
     let top = 20, bottom = 20;
     if (MOBILE.matches) {
       top = Math.max($('top').offsetHeight, $('mode-float').getBoundingClientRect().bottom) + 20;
@@ -734,22 +934,20 @@ function showOnMap(target, zoom) {
       // A very tall sheet leaves too little map: then aim at the strip above it anyway.
       if (window.innerHeight - top - bottom < 80) bottom = window.innerHeight - top - 80;
     }
-    map.fitBounds(b, { paddingTopLeft: [20, top], paddingBottomRight: [20, bottom], maxZoom: zoom });
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top, bottom, left: 20, right: 20 }, maxZoom: zoom, duration: 600 });
   }, 0);
 }
 
 /** Outline the street segment of the selection (a house placed only on its street line). */
 function setSelLine(f) {
-  if (state.selLine) { map.removeLayer(state.selLine); state.selLine = null; }
-  if (f) {
-    state.selLine = L.geoJSON(f.geometry, { interactive: false, style: { color: '#1d1d1f', weight: 9, opacity: 0.28, lineCap: 'round', lineJoin: 'round' } }).addTo(map);
-  }
+  state.selLineFeature = f || null;
+  map.getSource('sel-line')?.setData(f ? { type: 'Feature', properties: {}, geometry: f.geometry } : EMPTY_FC);
 }
 
 function setSelMarker(ll) {
-  if (state.selMarker) { map.removeLayer(state.selMarker); state.selMarker = null; }
+  if (state.selMarker) { state.selMarker.remove(); state.selMarker = null; }
   setSelLine(null);
-  if (ll) state.selMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="sel-pin"></div>', iconSize: [26, 26], iconAnchor: [3, 30] }), keyboard: false, interactive: false }).addTo(map);
+  if (ll) state.selMarker = pin('<div class="sel-pin"></div>', ll, 'bottom-left', [0, -4]);
 }
 
 function select(sel) {
@@ -776,43 +974,43 @@ function streetHouses(f) {
 function findOnMap(street, house) {
   let found = null, onStreet = null;
   const addr = `${street} ${house}`, base = `${street} ${house.split('/')[0]}`;
-  state.layer.eachLayer((l) => {
-    const p = l.feature.properties;
+  for (const f of state.feats || []) {
+    const p = f.properties;
     if (p.q === 'street') {
-      if (!onStreet && p.a === street && streetHouses(l.feature).some((x) => x.house === house)) onStreet = l;
-      return;
+      if (!onStreet && p.a === street && streetHouses(f).some((x) => x.house === house)) onStreet = f;
+      continue;
     }
-    if (found) return;
+    if (found) continue;
     const list = p.a.split('; ');
-    if (list.includes(addr) || list.includes(base)) found = l;
-  });
+    if (list.includes(addr) || list.includes(base)) found = f;
+  }
   return { found, onStreet };
 }
 
-async function selectAddress(street, house, { layer = null, pan = true } = {}) {
+async function selectAddress(street, house, { feature = null, pan = true } = {}) {
   const groups = groupsOf(street, house);
   const sel = { kind: 'addr', street, house, title: `${street}, ${house}`, groups, notes: [] };
-  const { found, onStreet } = layer ? { found: layer, onStreet: null } : findOnMap(street, house);
-  const exact = found && found.feature.properties.q === 'exact';
+  const { found, onStreet } = feature ? { found: feature, onStreet: null } : findOnMap(street, house);
+  const exact = found && found.properties.q === 'exact';
   if (found) {
-    sel.ll = found.feature.__center;
+    sel.ll = found.__center;
     if (!exact) sel.notes.push('Розташування будинку на карті приблизне.');
-    if (found.feature.properties.src === 'wm') sel.notes.push('Адресу будинку взято з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (CC BY-SA).');
+    if (found.properties.src === 'wm') sel.notes.push('Адресу будинку взято з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (CC BY-SA).');
     sel.osm = osmHelp(sel.ll, !exact);
   } else if (onStreet) {
     sel.notes.push('Точного місця будинку на карті немає, показано ділянку вулиці.');
-    sel.osm = osmHelp(onStreet.feature.__center, true);
+    sel.osm = osmHelp(onStreet.__center, true);
   } else {
     sel.notes.push('Цього будинку поки немає на карті.');
   }
   select(sel);
   if (found) setSelMarker(sel.ll);
-  else { setSelMarker(null); if (onStreet) setSelLine(onStreet.feature); }
+  else { setSelMarker(null); if (onStreet) setSelLine(onStreet); }
   if (pan) {
     if (found) showOnMap(sel.ll, Math.max(map.getZoom(), 17));
-    else if (onStreet) showOnMap(onStreet.getBounds(), 17);
+    else if (onStreet) showOnMap(onStreet.__bbox, 17);
   }
-  if (!exact && !layer) {
+  if (!exact && !feature) {
     const geo = await geocode(street, house);
     if (geo && state.sel === sel) {
       sel.ll = geo;
@@ -828,8 +1026,8 @@ async function selectAddress(street, house, { layer = null, pan = true } = {}) {
   }
 }
 
-function selectFeature(layer) {
-  const f = layer.feature, p = f.properties;
+function selectFeature(f) {
+  const p = f.properties;
   if (p.q === 'street') {
     select({ kind: 'street', feature: f });
     setSelMarker(null);
@@ -838,7 +1036,7 @@ function selectFeature(layer) {
     const list = String(p.a).split('; ');
     const split = list.length === 1 ? splitAddress(list[0]) : null;
     if (split && groupsOf(split.street, split.house).length) {
-      selectAddress(split.street, split.house, { layer, pan: false });
+      selectAddress(split.street, split.house, { feature: f, pan: false });
     } else {
       const shown = list.length > 4 ? `${list.slice(0, 4).join('; ')} та ще ${list.length - 4}` : p.a;
       const sel = { kind: 'building', title: shown, groups: p.g, notes: [], ll: f.__center };
@@ -939,7 +1137,7 @@ async function geocode(street, house) {
       if (!c || f.properties?.settlement !== 'Бориспіль' && !/Борисп/i.test(props)) continue;
       if (f.properties?.name && norm(f.properties.name) !== wantHouse) continue;
       if (f.properties?.street && !sameStreet(street, f.properties.street)) continue;
-      result = L.latLng(c[1], c[0]);
+      result = { lat: c[1], lng: c[0] };
       break;
     }
   } catch (e) { /* network or key problem: fall back to the map's own data */ }
@@ -959,16 +1157,18 @@ function sameStreet(a, b) {
 /** The map feature (building) that contains a point, if any. */
 function buildingAt(ll) {
   let hit = null;
-  state.layer.eachLayer((l) => {
-    if (hit || l.feature.geometry.type !== 'Polygon') return;
-    const ring = l.feature.geometry.coordinates[0];
+  for (const f of state.feats || []) {
+    if (hit || f.geometry.type !== 'Polygon') continue;
+    const [w, so, e, n] = f.__bbox;
+    if (ll.lng < w || ll.lng > e || ll.lat < so || ll.lat > n) continue;
+    const ring = f.geometry.coordinates[0];
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const [xi, yi] = ring[i], [xj, yj] = ring[j];
       if ((yi > ll.lat) !== (yj > ll.lat) && ll.lng < ((xj - xi) * (ll.lat - yi)) / (yj - yi) + xi) inside = !inside;
     }
-    if (inside) hit = l;
-  });
+    if (inside) hit = f;
+  }
   return hit;
 }
 
@@ -1107,18 +1307,18 @@ $('locate').addEventListener('click', () => {
   $('locate').classList.add('busy');
   navigator.geolocation.getCurrentPosition((pos) => {
     $('locate').classList.remove('busy');
-    const ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
-    if (state.meMarker) map.removeLayer(state.meMarker);
-    state.meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me-pin"></div>', iconSize: [18, 18] }), interactive: false }).addTo(map);
+    const ll = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    if (state.meMarker) state.meMarker.remove();
+    state.meMarker = pin('<div class="me-pin"></div>', ll, 'center');
     showOnMap(ll, 18);
     let hit = buildingAt(ll);
     if (!hit) {
       let best = 60;
-      state.layer.eachLayer((l) => {
-        if (l.feature.properties.q === 'street') return;
-        const d = ll.distanceTo(l.feature.__center);
-        if (d < best) { best = d; hit = l; }
-      });
+      for (const f of state.feats || []) {
+        if (f.properties.q === 'street') continue;
+        const d = distM(ll, f.__center);
+        if (d < best) { best = d; hit = f; }
+      }
     }
     if (hit) selectFeature(hit);
     else toast('Поруч немає будинків з чергою. Знайдіть адресу через пошук.');
@@ -1279,15 +1479,15 @@ function reportPos(street, house) {
   const key = `${street}|${house}`;
   if (!reports.pos.has(key)) {
     const { found, onStreet } = findOnMap(street, house);
-    reports.pos.set(key, found ? found.feature.__center : onStreet ? onStreet.feature.__center : null);
+    reports.pos.set(key, found ? found.__center : onStreet ? onStreet.__center : null);
   }
   return reports.pos.get(key);
 }
 
 function drawReports() {
-  if (!state.layer) return;
-  if (!reports.layer) reports.layer = L.layerGroup().addTo(map);
-  reports.layer.clearLayers();
+  if (!state.feats) return;
+  for (const m of reports.markers || []) m.remove();
+  reports.markers = [];
   if (!reports.show || map.getZoom() < 13) return;
   for (const a of reports.byAddr.values()) {
     const ll = reportPos(a.s, a.h);
@@ -1295,12 +1495,12 @@ function drawReports() {
     const n = a.on + a.off;
     const age = (Date.now() - new Date(a.last)) / 60000;
     const html = `<div class="rp ${a.lastStatus}${age > 60 ? ' old' : ''}">${a.lastStatus === 'on' ? '💡' : '✕'}${n > 1 ? `<b>${n}</b>` : ''}</div>`;
-    const m = L.marker(ll, {
-      icon: L.divIcon({ className: '', html, iconSize: [24, 24], iconAnchor: [12, -2] }),
-      keyboard: false, title: `${a.s}, ${a.h}: ${a.lastStatus === 'on' ? 'є світло' : 'немає світла'}, ${ago(a.last)}`,
-    });
-    m.on('click', () => { selectAddress(a.s, a.h, { pan: false }); openSheet(); });
-    reports.layer.addLayer(m);
+    const m = pin(html, ll, 'top', [0, 2]);
+    const el = m.getElement();
+    el.title = `${a.s}, ${a.h}: ${a.lastStatus === 'on' ? 'є світло' : 'немає світла'}, ${ago(a.last)}`;
+    el.style.pointerEvents = 'auto';
+    el.addEventListener('click', (e) => { e.stopPropagation(); selectAddress(a.s, a.h, { pan: false }); openSheet(); });
+    reports.markers.push(m);
   }
 }
 
@@ -1444,31 +1644,33 @@ function refresh() { restyle(); renderCards(); renderNews(); }
   state.groupsData = groupsData || { streets: {} };
   state.meta = meta;
 
-  // Zones go first so buildings are drawn on top of them; a tap on a zone opens its group.
-  state.focus = focusGroups();
-  if (zones) {
-    state.zones = L.geoJSON(zones, { style: zoneStyle }).addTo(map);
-    state.zones.eachLayer((l) => l.on('click', () => {
-      if (map.getZoom() > 14) return; // zones are faint or hidden up close: a tap there means nothing
-      select({ kind: 'group', group: l.feature.properties.g, groups: [l.feature.properties.g] }); openSheet(); }));
-  }
-  state.layer = L.geoJSON(geo, {
-    style: styleFor,
-    smoothFactor: 1.5, // simpler outlines to draw; invisible at these sizes
-    pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5 }),
-    onEachFeature: (f, l) => {
-      f.__center = l.getBounds ? l.getBounds().getCenter() : l.getLatLng();
-      l.on('click', () => selectFeature(l));
-    },
-  }).addTo(map);
-  restyle();
-  // Line widths, dot sizes and zone shading change only between zoom 12 and 17: no need to restyle every building on each zoom.
-  let zoomClass = map.getZoom();
-  map.on('zoomend', () => {
-    const zc = Math.max(12, Math.min(17, map.getZoom()));
-    if (zc !== zoomClass) { zoomClass = zc; restyle(); }
-    drawReports();
+  // Ids for feature states, centres and boxes for search and markers, a key per set of groups for colours.
+  const keys = new Set();
+  geo.features.forEach((f, i) => {
+    f.id = i;
+    const p = f.properties;
+    f.__bbox = bboxOf(f.geometry);
+    f.__center = { lng: (f.__bbox[0] + f.__bbox[2]) / 2, lat: (f.__bbox[1] + f.__bbox[3]) / 2 };
+    p.gs = p.g;
+    p.gk = p.g.join(',');
+    keys.add(p.gk);
+    if (f.geometry.type === 'Polygon') p.ht = buildingHeight(f);
   });
+  state.feats = geo.features;
+  state.geo = geo;
+  state.groupKeys = [...keys];
+  state.zonesData = zones;
+  state.focus = focusGroups();
+  await mapReady;
+  await applyTheme();
+  map.on('click', onMapClick);
+  map.on('mousemove', (e) => {
+    const hit = map.queryRenderedFeatures(e.point, { layers: clickLayers() }).length;
+    map.getCanvas().style.cursor = hit ? 'pointer' : '';
+  });
+  map.on('zoomend', drawReports);
+  // The attribution starts folded on phones (an "i" button) so it doesn't cover the map.
+  if (MOBILE.matches) document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
   renderStatus();
 
   // Open a shared link (#street|house), else the saved address.
