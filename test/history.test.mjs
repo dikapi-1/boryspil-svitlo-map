@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayHours, daySummary, factDay, kyivDayEnd, totals } from '../lib/history.mjs';
+import { dayHours, daySummary, factDay, kyivDayEnd, kyivDayStart, totals, forecastSummary, saysNoOutages, bestForecasts } from '../lib/history.mjs';
 
 const hours = (v) => Object.fromEntries(Array.from({ length: 24 }, (_, i) => [String(i + 1), v(i + 1)]));
 
@@ -25,4 +25,24 @@ test('end of a Kyiv day in UTC, winter and summer', () => {
 test('totals skip days without data or without a schedule', () => {
   const h = { days: { '2026-12-12': { g: { '1.1': [6, 1] } }, '2026-12-13': { missing: true }, '2026-12-14': { g: {}, none: true } } };
   assert.deepEqual(totals(h, '1.1', ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14']), { days: 1, off: 6, maybe: 1 });
+});
+
+test('start of a Kyiv day, also on the day summer time ends', () => {
+  assert.equal(kyivDayStart('2026-12-14').toISOString(), '2026-12-13T22:00:00.000Z');
+  assert.equal(kyivDayStart('2026-10-25').toISOString(), '2026-10-24T21:00:00.000Z');
+});
+
+test('Telegram forecast days: all groups needed, "no outages" posts recognised, best post chosen', () => {
+  const on = Array(48).fill('on'), four = [...Array(8).fill('off'), ...Array(40).fill('on')];
+  const all = Object.fromEntries(['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'].map((g) => [g, on]));
+  assert.deepEqual(forecastSummary({ ...all, '3.2': four })['3.2'], [4, 0]);
+  assert.equal(forecastSummary({ '1.1': four }), null);
+  assert.ok(saysNoOutages('Графіки погодинних відключень не застосовуються. Слідкуйте за змінами.'));
+  assert.ok(saysNoOutages('Без застосування графіків погодинних відключень'));
+  assert.ok(!saysNoOutages('Інформація про заплановані відключення електроенергії поки не надходила'));
+  const best = bestForecasts([
+    { date: '2026-10-06', groups: all, posted: '2026-10-05T19:03:37Z' },
+    { date: '2026-10-06', groups: {}, posted: '2026-10-06T14:50:06Z' }, // a cut repost
+  ]);
+  assert.equal(best['2026-10-06'].posted, '2026-10-05T19:03:37Z');
 });

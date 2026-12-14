@@ -28,7 +28,7 @@ const SLOT = {
 };
 const NO_DATA = { label: 'Немає графіка', color: '#9e9e9e', bar: '#d8d8dc', rank: -1 };
 // An outage the DTEK address form reports right now (emergency repairs etc.), beyond the schedule.
-const EMERGENCY = { label: 'Аварійне відключення (дані ДТЕК)', color: '#7a1f6b', bar: '#7a1f6b', rank: 3 };
+const EMERGENCY = { label: 'Аварійне відключення за адресою (дані ДТЕК)', color: '#7a1f6b', bar: '#7a1f6b', rank: 3 };
 const HOUR_TO_SLOTS = {
   yes: ['on', 'on'], no: ['off', 'off'], first: ['off', 'on'], second: ['on', 'off'],
   maybe: ['maybe', 'maybe'], mfirst: ['maybe', 'on'], msecond: ['on', 'maybe'],
@@ -801,7 +801,7 @@ function statsPart(groups) {
       const d = kyivDate(-i), v = H.days[d];
       const [o, m] = v?.g?.[g] || [0, 0];
       const known = v?.g && !v.missing && !v.none;
-      const label = `${d.slice(8, 10)}.${d.slice(5, 7)}: ${known ? `без світла ${fmtH(o)} год${m ? `, можливо ще ${fmtH(m)}` : ''}${i === 0 ? ' (сьогодні, за графіком)' : ''}` : v?.none ? 'графіка відключень не було' : 'немає даних'}`;
+      const label = `${d.slice(8, 10)}.${d.slice(5, 7)}: ${known ? `без світла ${fmtH(o)} год${m ? `, можливо ще ${fmtH(m)}` : ''}${i === 0 ? ' (сьогодні, за графіком)' : v?.src === 'tg' ? ' (графік ДТЕК за прогнозом ElectroNews)' : ''}` : v?.none ? 'графіка відключень не було' : 'немає даних'}`;
       bars.push(`<span class="bar${known ? '' : ' nodata'}${i === 0 ? ' today' : ''}" title="${label}" aria-label="${label}">
         <i class="m" style="height:${(m / 24) * 100}%"></i><i class="o" style="height:${(o / 24) * 100}%"></i></span>`);
     }
@@ -820,7 +820,7 @@ function statsPart(groups) {
   if (!blocks) return '';
   const head = (() => { const w = pastTotals(groups[0], 7); return w.days ? `за ${w.days} ${dayWordN(w.days)} ${fmtH(w.off)} год без світла` : ''; })();
   return `<details class="stats"${state.statsOpen ? ' open' : ''}><summary>Статистика відключень <span>${head}</span></summary>
-    ${blocks}<div class="small">За графіком ДТЕК: години, коли світла немає (темне) і коли можливе відключення (світле).</div></details>`;
+    ${blocks}<div class="small">За графіком ДТЕК: години, коли світла немає (темне) і коли можливе відключення (світле). Дні до 12.12 взято з щоденних прогнозів каналу ElectroNews Бориспіль, які переписують графік ДТЕК.</div></details>`;
 }
 
 function schedulePart(groups) {
@@ -1158,7 +1158,7 @@ function renderLegend() {
     const rows = [SLOT.on, SLOT.maybe, SLOT.off, NO_DATA];
     if (state.outages.size) rows.splice(3, 0, EMERGENCY);
     el.innerHTML = rows.map((s) => `<div class="srow" style="--sc:${s.color}"><i></i>${s.label}</div>`).join('')
-      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}${state.outages.size ? ', відключення, про які ДТЕК повідомляє за адресами' : ''}. Якщо мешканці (2+ відмітки в будинку або відмітки з 3+ будинків черги за 45 хв) чи Telegram кажуть інакше, показано те, що відбувається насправді.</span></div>`;
+      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}${state.outages.size ? '. Фіолетовим позначено будинки й вулиці, де ДТЕК зараз повідомляє про аварійне відключення (поза графіком), червоним: інші відключення за адресою' : ''}. Якщо мешканці (2+ відмітки в будинку або відмітки з 3+ будинків черги за 45 хв) чи Telegram кажуть інакше, показано те, що відбувається насправді.</span></div>`;
   }
   el.insertAdjacentHTML('beforeend', reportsLegend());
 }
