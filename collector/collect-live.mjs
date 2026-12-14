@@ -15,6 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { TELEGRAM, OUTAGE_DATA_UA } from './sources.mjs';
 import { parsePreview, classify, mentionedGroups, parseForecast, forecastDate } from '../lib/telegram.mjs';
+import { streetIndex, commentSignal, summarize } from '../lib/comments.mjs';
 import { pickSchedule, scheduleChanges, trimChanges, outageItems, crossCheck } from '../lib/live.mjs';
 
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : def; };
@@ -140,13 +141,43 @@ async function dtek() {
   return { schedule, outages };
 }
 
+/* ---------- residents' comments (Telegram API) ---------- */
+
+const COMMENT_WINDOW_MIN = 120; // same window as residents' reports on the site
+
+async function comments(prev) {
+  const { TG_API_ID, TG_API_HASH, TG_SESSION } = process.env;
+  const channels = TELEGRAM.filter((t) => t.comments).map((t) => t.channel);
+  if (!TG_API_ID || !TG_API_HASH || !TG_SESSION || !channels.length) return null;
+  const name = 'Коментарі мешканців у Telegram';
+  try {
+    const { readComments } = await import('./fetch-comments.mjs');
+    const { comments: list, errors } = await readComments({
+      apiId: TG_API_ID, apiHash: TG_API_HASH, session: TG_SESSION, channels, hours: 6,
+    });
+    const groups = JSON.parse(await fs.readFile(path.resolve('site/data/groups.json'), 'utf8'));
+    const index = streetIndex(groups.streets || {});
+    const items = list.map((c) => commentSignal(c, index)).filter(Boolean);
+    const failed = Object.keys(errors);
+    mark('telegram-comments', {
+      ok: failed.length < channels.length, name, url: `https://t.me/${channels[0]}`,
+      comments: list.length, signals: items.length, ...(failed.length ? { error: Object.entries(errors).map(([k, v]) => `${k}: ${v}`).join('; ') } : {}),
+    });
+    return { updated: new Date().toISOString(), ...summarize(items, COMMENT_WINDOW_MIN), items: items.slice(0, 60) };
+  } catch (e) {
+    console.warn(`Comments: ${e.message}`);
+    mark('telegram-comments', { ok: false, name, url: `https://t.me/${channels[0]}`, error: e.errorMessage || e.message });
+    return prev?.comments ? { ...prev.comments, stale: true } : null;
+  }
+}
+
 /* ---------- main ---------- */
 
 async function main() {
   const now = new Date().toISOString();
   const prev = JSON.parse(await fs.readFile(PREV, 'utf8').catch(() => 'null'));
 
-  const [tg, mirrorSchedule, site] = await Promise.all([telegram(), mirror(), dtek()]);
+  const [tg, mirrorSchedule, site, resident] = await Promise.all([telegram(), mirror(), dtek(), comments(prev)]);
 
   // Never go back to an older copy of the schedule than the one already published.
   const prevSched = prev?.schedule ? { ...prev.schedule, name: prev.schedule.from } : null;
@@ -177,13 +208,17 @@ async function main() {
     checks,
     outages,
     posts: tg.posts.length ? tg.posts : (prev?.posts || []),
+    // Residents' comments: { updated, windowMin, addresses: [{s, h, g, on, off, last, lastStatus}],
+    // groups: { "3.2": {on, off, last, lastStatus} }, items: [{date, url, text, state, groups, addresses}] }.
+    // addresses/groups have the same shape as the residents' reports server (worker/ GET /reports).
+    comments: resident,
     sources,
   };
   await fs.mkdir(OUT_DIR, { recursive: true });
   await fs.writeFile(path.join(OUT_DIR, 'live.json'), JSON.stringify(live));
   const n = outages?.items.reduce((s, x) => s + x.h.length, 0) || 0;
   console.log(`Schedule from ${schedule?.from || '—'} (${schedule?.fact?.update || '—'}), ${fresh.length} new changes, `
-    + `${n} houses with an outage now, ${tg.posts.length} posts, forecasts: ${tg.forecasts.map((f) => f.date).join(', ') || '—'}`);
+    + `${n} houses with an outage now, ${tg.posts.length} posts, ${resident ? `${resident.items.length} comment signals, ` : ''}forecasts: ${tg.forecasts.map((f) => f.date).join(', ') || '—'}`);
   for (const [k, v] of Object.entries(sources)) console.log(`  ${v.ok ? 'ok ' : 'ERR'} ${k}${v.error ? `: ${v.error}` : ''}`);
 }
 

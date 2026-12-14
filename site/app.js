@@ -317,8 +317,23 @@ function outageBlock(o) {
 const clip = (t, n) => (t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, '')}…` : t);
 const POST_KIND = { emergency: 'Аварія', change: 'Зміни', forecast: 'Графік', info: 'Новина' };
 
+/** Recent residents' comments about these groups or this address: { on, off, last, lastStatus, items }. */
+function commentsFor(groups, sel) {
+  const C = state.live?.comments;
+  if (!C?.items?.length) return null;
+  const since = Date.now() - (C.windowMin || 120) * 60000;
+  const items = C.items.filter((c) => new Date(c.date) > since && (
+    c.groups.some((g) => groups.includes(g))
+    || (sel?.kind === 'addr' && c.addresses.some((a) => a.street === sel.street && (!a.house || a.house === sel.house)))));
+  if (!items.length) return null;
+  const on = items.filter((c) => c.state === 'on').length;
+  return { on, off: items.length - on, last: items[0].date, lastStatus: items[0].state, items };
+}
+
+const commentLine = (c) => `<li><span class="cstate cs-${c.state}">${c.state === 'on' ? 'є' : 'немає'}</span> ${escapeHtml(clip(c.text.replace(/\s+/g, ' '), 140))} <span class="meta">${ago(c.date)}</span> <a href="${escapeHtml(c.url)}" target="_blank" rel="noopener">↗</a></li>`;
+
 /** Changes, cross-checks and Telegram mentions for the groups of the selected place. */
-function liveNotes(groups) {
+function liveNotes(groups, sel) {
   const L = state.live;
   if (!L) return '';
   const today = kyivDate(0), tomorrow = kyivDate(1);
@@ -334,6 +349,11 @@ function liveNotes(groups) {
       if (!groups.includes(g.group)) continue;
       out.push(`<div class="live-note check">Черга ${g.group}, ${dayName(ch.date)}: у <a href="${escapeHtml(ch.url)}" target="_blank" rel="noopener">${escapeHtml(ch.source)}</a>${ch.asOf ? ` (станом на ${ch.asOf})` : ''} інший графік: без світла ${g.theirs}. У ДТЕК: ${g.dtek}.</div>`);
     }
+  }
+  const cm = commentsFor(groups, sel);
+  if (cm) {
+    out.push(`<div class="live-note comments"><b>Мешканці в коментарях Telegram за ${Math.round((L.comments.windowMin || 120) / 60)} год:</b> «немає світла» ${cm.off}, «є» ${cm.on}. Останнє ${ago(cm.last)}: ${cm.lastStatus === 'on' ? 'є' : 'немає'}.
+      <ul class="clist">${cm.items.slice(0, 3).map(commentLine).join('')}</ul></div>`);
   }
   const since = Date.now() - 6 * 3600000;
   const posts = (L.posts || []).filter((p) => new Date(p.date) > since && p.kind !== 'forecast' && p.groups.some((g) => groups.includes(g))).slice(0, 3);
@@ -396,6 +416,20 @@ function renderNews() {
         <ul>${shown}</ul>${list.length > 8 ? `<div class="small">та ще ${list.length - 8} вулиць</div>` : ''}
         <div class="small">За даними сайту ДТЕК на ${clock(L.outages.at)}${L.outages.stale ? ' (останній успішний збір)' : ''}. Усього відключень за адресами, разом із графіком: ${houses} буд.</div></div>`
       : `<div class="small">ДТЕК не повідомляє про аварійні відключення в Борисполі (перевірено о ${clock(L.outages.at)}).</div>`);
+  }
+
+  // Residents' comments, by group.
+  const C = L.comments;
+  if (C?.items?.length) {
+    const since = Date.now() - (C.windowMin || 120) * 60000;
+    const recent = C.items.filter((c) => new Date(c.date) > since);
+    const chips = Object.entries(C.groups || {}).sort((a, b) => a[0].localeCompare(b[0])).map(([g, v]) => `<span class="cg ${v.lastStatus}" title="Останнє ${ago(v.last)}: ${v.lastStatus === 'on' ? 'є світло' : 'немає світла'}"><b>${g}</b> ${v.off ? `✕${v.off}` : ''}${v.on && v.off ? ' ' : ''}${v.on ? `💡${v.on}` : ''}</span>`).join('');
+    if (recent.length) {
+      parts.push(`<div class="comments"><b>Мешканці в коментарях Telegram</b> <span class="small" style="margin:0">за ${Math.round((C.windowMin || 120) / 60)} год${C.stale ? ', останній успішний збір' : ''}</span>
+        ${chips ? `<div class="cgroups">${chips}</div>` : ''}
+        <ul class="clist">${recent.slice(0, 5).map(commentLine).join('')}</ul>
+        <div class="small">Зібрано автоматично з коментарів під дописами ElectroNews Бориспіль, без імен. Можливі помилки розпізнавання.</div></div>`);
+    }
   }
 
   // Schedule changes.
@@ -857,7 +891,7 @@ function placeCard(sel) {
     ${groups.length ? schedulePart(groups) : ''}
     ${groups.length ? statsPart(groups) : ''}
     ${residentsBlock(sel)}
-    ${groups.length ? liveNotes(groups) : ''}
+    ${groups.length ? liveNotes(groups, sel) : ''}
     ${notes}
     ${actions ? `<div class="actions">${actions}</div>` : ''}
     ${sel.osm || ''}

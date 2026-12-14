@@ -11,6 +11,8 @@ export const TELEGRAM = [
     // compared with the DTEK schedule.
     forecast: true,
     pages: 2,
+    // Residents' comments under the posts (needs Telegram API secrets, see collector/fetch-comments.mjs).
+    comments: true,
   },
   {
     channel: 'boryspilnews',

@@ -9,9 +9,11 @@
     "wikimapia": "node collector/fetch-wikimapia.mjs",
     "build": "node collector/build-map.mjs",
     "test": "node --test",
-    "live": "node collector/collect-live.mjs"
+    "live": "node collector/collect-live.mjs",
+    "tg-login": "node collector/tg-login.mjs"
   },
   "dependencies": {
-    "playwright": "1.49.1"
+    "playwright": "1.49.1",
+    "telegram": "2.26.22"
   }
 }
