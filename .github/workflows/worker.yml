@@ -2,6 +2,8 @@ name: Deploy reports worker
 
 # Publishes worker/ (residents' "is there power" reports) to Cloudflare Workers, free plan.
 # Needs repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see README).
+# Optional secret GH_DISPATCH_TOKEN: lets the worker start the data workflows when GitHub's
+# own schedule misses them (fine-grained token for this repository, permission Actions: read and write).
 
 on:
   push:
@@ -37,3 +39,13 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
           command: deploy
+      - name: Give the worker the GitHub token (if set)
+        if: steps.check.outputs.skip != '1'
+        env:
+          GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: worker
+        run: |
+          if [ -z "$GH_DISPATCH_TOKEN" ]; then echo "No GH_DISPATCH_TOKEN secret, the worker will not start workflows"; exit 0; fi
+          printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@3 secret put GH_TOKEN

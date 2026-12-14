@@ -36,6 +36,12 @@
     </button>
   </div>
 
+  <!-- Phones: the colour mode switch floats over the map, under the search bar. -->
+  <div id="mode-float" class="seg" role="tablist" aria-label="Що показувати кольором">
+    <button type="button" data-mode="groups" class="active" role="tab" aria-selected="true">Черги</button>
+    <button type="button" data-mode="now" role="tab" aria-selected="false">Світло зараз</button>
+  </div>
+
   <aside id="sheet" class="peek" aria-label="Інформація">
     <button type="button" id="handle" aria-label="Розгорнути або згорнути панель"><span></span></button>
     <div id="sheet-body">
@@ -47,8 +53,8 @@
         <div class="section-head">
           <h2>На карті</h2>
           <div class="seg" role="tablist" aria-label="Що показувати кольором">
-            <button type="button" id="mode-groups" class="active" role="tab" aria-selected="true">Черги</button>
-            <button type="button" id="mode-now" role="tab" aria-selected="false">Світло зараз</button>
+            <button type="button" data-mode="groups" class="active" role="tab" aria-selected="true">Черги</button>
+            <button type="button" data-mode="now" role="tab" aria-selected="false">Світло зараз</button>
           </div>
         </div>
         <div id="legend"></div>

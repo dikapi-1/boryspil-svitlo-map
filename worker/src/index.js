@@ -6,7 +6,13 @@
 // No personal data is kept: the visitor's IP and device id are stored only as salted hashes,
 // the salt changes every day, and every report is deleted after KEEP_MIN minutes.
 // The address must exist in the site's groups.json, so the group is taken from DTEK data, not from the visitor.
+//
+// Every 30 minutes (cron trigger in wrangler.toml) the worker also checks that the data workflows
+// on GitHub ran recently and starts them if not: GitHub's own `schedule` events are often late or
+// skipped. Needs the worker secret GH_TOKEN (fine-grained token, this repository, Actions: write);
+// without it the check does nothing.
 import { DurableObject } from 'cloudflare:workers';
+import { kickWorkflows } from './kick.js';
 
 const WINDOW_MIN = 120; // reports shown on the map
 const KEEP_MIN = 180; // reports deleted after this
@@ -34,6 +40,10 @@ function cors(request, env) {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(kickWorkflows(env).then((log) => console.log(log.join('; '))).catch((e) => console.error(e)));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const h = cors(request, env);

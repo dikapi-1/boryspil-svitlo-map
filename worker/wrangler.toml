@@ -5,6 +5,10 @@ main = "src/index.js"
 compatibility_date = "2025-06-01"
 workers_dev = true
 
+# Every 30 minutes: start the data workflows on GitHub if their own schedule missed a run.
+[triggers]
+crons = ["2,32 * * * *"]
+
 [[durable_objects.bindings]]
 name = "REPORTS"
 class_name = "Reports"
@@ -17,3 +21,4 @@ new_sqlite_classes = ["Reports"]
 # Pages that may send reports (CORS). Local previews on localhost are allowed too.
 ALLOWED_ORIGINS = "https://dikapi-1.github.io"
 GROUPS_URL = "https://raw.githubusercontent.com/dikapi-1/boryspil-svitlo-map/main/site/data/groups.json"
+GH_REPO = "dikapi-1/boryspil-svitlo-map"

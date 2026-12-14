@@ -167,7 +167,7 @@ function groupStatus(group) {
         : `Відключень за графіком ${horizon} немає`;
   }
   const main = cur === 'off' ? 'Світла немає за графіком' : SLOT[cur].label;
-  return { st: SLOT[cur], key: cur, main, sub, preset: today.kind === 'preset' };
+  return { st: SLOT[cur], key: cur, main, sub, preset: today.kind === 'preset', next, at: next ? j : null };
 }
 
 /** "08:00–12:00, 18:30–20:00" for the off (or maybe) periods of a day. */
@@ -259,13 +259,13 @@ function liveNotes(groups) {
     if (ch.date !== today && ch.date !== tomorrow) continue;
     for (const g of ch.groups) {
       if (!groups.includes(g.group)) continue;
-      out.push(`<div class="live-note check">Черга ${g.group}, ${dayName(ch.date)}: у <a href="${ch.url}" target="_blank" rel="noopener">${escapeHtml(ch.source)}</a>${ch.asOf ? ` (станом на ${ch.asOf})` : ''} інший графік: без світла ${g.theirs}. У ДТЕК: ${g.dtek}.</div>`);
+      out.push(`<div class="live-note check">Черга ${g.group}, ${dayName(ch.date)}: у <a href="${escapeHtml(ch.url)}" target="_blank" rel="noopener">${escapeHtml(ch.source)}</a>${ch.asOf ? ` (станом на ${ch.asOf})` : ''} інший графік: без світла ${g.theirs}. У ДТЕК: ${g.dtek}.</div>`);
     }
   }
   const since = Date.now() - 6 * 3600000;
   const posts = (L.posts || []).filter((p) => new Date(p.date) > since && p.kind !== 'forecast' && p.groups.some((g) => groups.includes(g))).slice(0, 3);
   for (const p of posts) {
-    out.push(`<div class="live-note post ${p.kind}"><span class="meta">${escapeHtml(p.source)} · ${ago(p.date)}</span> ${escapeHtml(clip(p.text, 220))} <a href="${p.url}" target="_blank" rel="noopener">у Telegram</a></div>`);
+    out.push(`<div class="live-note post ${p.kind}"><span class="meta">${escapeHtml(p.source)} · ${ago(p.date)}</span> ${escapeHtml(clip(p.text, 220))} <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">у Telegram</a></div>`);
   }
   return out.join('');
 }
@@ -275,14 +275,23 @@ function newsPost(p) {
   return `<div class="post ${p.kind}">
     <div class="meta"><span class="tag">${POST_KIND[p.kind] || 'Новина'}</span>${escapeHtml(p.source)} · ${ago(p.date)}${p.edited ? ' · змінено' : ''}</div>
     <div class="text">${escapeHtml(clip(p.text.replace(/\n{2,}/g, '\n'), 320)) || '<i>Без тексту</i>'}${photo}</div>
-    <a href="${p.url}" target="_blank" rel="noopener">Відкрити в Telegram</a></div>`;
+    <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Відкрити в Telegram</a></div>`;
 }
 
 /** "Що відбувається": outages by address, schedule changes, Telegram posts. */
 function renderNews() {
   const el = $('news');
   const L = state.live;
-  if (!el || !L) return;
+  if (!el) return;
+  if (!L) {
+    // Live data exists but is too old to trust: say so instead of silently showing nothing.
+    el.innerHTML = state.liveStale
+      ? `<div class="stale">Оперативні дані (аварійні відключення, Telegram) востаннє зібрано ${ago(state.liveStale)}, тому зараз не показуються. Графік черг показано з резервного джерела.</div>`
+      : '';
+    el.hidden = !state.liveStale;
+    return;
+  }
+  const wasOpen = !!el.querySelector('.posts details[open]');
   const parts = [];
 
   // Outages reported by DTEK for addresses right now.
@@ -328,7 +337,7 @@ function renderNews() {
   if (posts.length) {
     const first = posts.slice(0, 4).map(newsPost).join('');
     const rest = posts.slice(4, 30).map(newsPost).join('');
-    parts.push(`<div class="posts"><b>Telegram</b>${first}${rest ? `<details><summary>Ще ${Math.min(posts.length, 30) - 4}</summary>${rest}</details>` : ''}</div>`);
+    parts.push(`<div class="posts"><b>Telegram</b>${first}${rest ? `<details${wasOpen ? ' open' : ''}><summary>Ще ${Math.min(posts.length, 30) - 4}</summary>${rest}</details>` : ''}</div>`);
   }
 
   el.innerHTML = `<div class="section-head"><h2>Що відбувається</h2><span class="small" style="margin:0">оновлено ${ago(L.updated)}</span></div>${parts.join('')}`;
@@ -348,7 +357,7 @@ function renderSources() {
   const el = $('sources');
   const src = state.live?.sources;
   if (!el || !src) return;
-  el.innerHTML = `<b>Оперативні джерела</b> (збір кожні 30 хв):<ul>${Object.values(src).map((v) => `<li class="${v.ok ? 'ok' : 'err'}">${v.ok ? '✓' : '✗'} <a href="${v.url}" target="_blank" rel="noopener">${escapeHtml(v.name)}</a>${v.ok ? '' : `: недоступне (${escapeHtml(v.error || 'помилка')})`}</li>`).join('')}</ul>`;
+  el.innerHTML = `<b>Оперативні джерела</b> (збір кожні 30 хв):<ul>${Object.values(src).map((v) => `<li class="${v.ok ? 'ok' : 'err'}">${v.ok ? '✓' : '✗'} <a href="${escapeHtml(v.url)}" target="_blank" rel="noopener">${escapeHtml(v.name)}</a>${v.ok ? '' : `: недоступне (${escapeHtml(v.error || 'помилка')})`}</li>`).join('')}</ul>`;
 }
 
 /* ---------- map styling ---------- */
@@ -464,7 +473,7 @@ function timeline(group, offset) {
   const nowLine = offset === 0 ? `<i class="now-line" style="--x:${(nowMinutes() / 1440) * 100}%"></i>` : '';
   const off = periods(d.slots, 'off'), maybe = periods(d.slots, 'maybe');
   const label = offset === 0 ? 'Сьогодні' : 'Завтра';
-  const kind = d.kind === 'preset' ? 'орієнтовно: графіка ще немає, тижневий шаблон' : 'графік ДТЕК';
+  const kind = d.kind === 'preset' ? 'графіка ще немає, орієнтовно за тижневим шаблоном' : 'графік ДТЕК';
   let text = off.length ? `Без світла: ${off.join(', ')}` : (maybe.length ? '' : 'Відключень немає');
   if (maybe.length) text += `${text ? '. ' : ''}Можливі: ${maybe.join(', ')}`;
   return `<div class="day"><div class="day-title"><b>${label}</b><span>${kind}</span></div>
@@ -548,12 +557,34 @@ function myMini() {
     <div class="t2">${st ? `${st.main}. ${st.sub.replace(/<[^>]+>/g, '')}` : ''}</div></span><span class="chev">›</span></button>`;
 }
 
+/** Short "now" line for a group chip: "немає до 12:30", "є до 15:00". */
+function chipStatus(g) {
+  const s = groupStatus(g);
+  if (s.key === 'none') return { key: 'none', text: 'графіка<br>немає' };
+  const word = s.key === 'off' ? 'світла немає' : s.key === 'maybe' ? 'можливе відкл.' : 'світло є';
+  const at = s.at == null ? '' : s.at === 48 ? ' до 24:00' : ` до ${s.at > 48 ? 'завтра ' : ''}${hhmm(s.at)}`;
+  return { key: s.key, text: `${word}<br>${s.at == null ? 'далі без змін' : at.trim()}` };
+}
+
+function groupGrid() {
+  return `<div class="group-grid">${GROUPS.map((g) => {
+    const c = state.schedule ? chipStatus(g) : null;
+    return `<button type="button" class="gchip" data-group="${g}" style="--gc:${GROUP_COLORS[g]}">
+      <span class="gname"><i></i>${g}</span>${c ? `<small class="${c.key}">${c.text}</small>` : ''}</button>`;
+  }).join('')}</div>`;
+}
+
 function emptyCard() {
+  const offNow = state.schedule ? GROUPS.filter((g) => groupStatus(g).key === 'off') : [];
+  const summary = !state.schedule ? ''
+    : offNow.length ? `Зараз за графіком без світла ${offNow.length === 1 ? 'черга' : 'черги'} <b>${offNow.join(', ')}</b>.`
+      : 'Зараз за графіком світло є в усіх чергах.';
   return `<article class="card empty">
-    <h3 data-peek-end>Коли вимкнуть світло у вас?</h3>
+    <h3${summary ? '' : ' data-peek-end'}>Коли вимкнуть світло у вас?</h3>
+    ${summary ? `<p class="now-summary" data-peek-end>${summary}</p>` : ''}
     <p>Знайдіть свою адресу в пошуку вгорі або торкніться будинку на карті. Збережіть її, і наступного разу сайт одразу покаже ваш графік.</p>
     <p style="margin-bottom:6px">Знаєте свою чергу? Оберіть її:</p>
-    <div class="group-grid">${GROUPS.map((g) => `<button type="button" class="gchip" data-group="${g}" style="--gc:${GROUP_COLORS[g]}"><i></i>${g}</button>`).join('')}</div>
+    ${groupGrid()}
   </article>`;
 }
 
@@ -597,7 +628,7 @@ $('cards').addEventListener('click', (e) => {
       if (my.kind === 'addr') selectAddress(my.street, my.house); else select(selFromMy(my));
       openSheet(); break;
     }
-    case 'zoom': if (sel.ll) { map.setView(sel.ll, 18); if (MOBILE.matches) closeSheet(); } break;
+    case 'zoom': if (sel.ll) { if (MOBILE.matches) closeSheet(); showOnMap(sel.ll, 18); } break;
     case 'share': share(sel); break;
     case 'rep-on': sendReport(sel, 'on'); break;
     case 'rep-off': sendReport(sel, 'off'); break;
@@ -617,8 +648,37 @@ async function share(sel) {
 
 /* ---------- selection ---------- */
 
+/**
+ * Centre a place (point or bounds) in the part of the map the user can see: on phones the search
+ * bar covers the top and the bottom sheet the lower part. Runs after the caller has opened or
+ * closed the sheet, so it uses the sheet's new height.
+ */
+function showOnMap(target, zoom) {
+  setTimeout(() => {
+    const b = target instanceof L.LatLngBounds ? target : L.latLngBounds([target, target]);
+    let top = 20, bottom = 20;
+    if (MOBILE.matches) {
+      top = Math.max($('top').offsetHeight, $('mode-float').getBoundingClientRect().bottom) + 20;
+      const peek = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--peek'), 10) || 190;
+      bottom = (sheet.classList.contains('open') ? sheet.offsetHeight : peek) + 20;
+      // A very tall sheet leaves too little map: then aim at the strip above it anyway.
+      if (window.innerHeight - top - bottom < 80) bottom = window.innerHeight - top - 80;
+    }
+    map.fitBounds(b, { paddingTopLeft: [20, top], paddingBottomRight: [20, bottom], maxZoom: zoom });
+  }, 0);
+}
+
+/** Outline the street segment of the selection (a house placed only on its street line). */
+function setSelLine(f) {
+  if (state.selLine) { map.removeLayer(state.selLine); state.selLine = null; }
+  if (f) {
+    state.selLine = L.geoJSON(f.geometry, { interactive: false, style: { color: '#1d1d1f', weight: 9, opacity: 0.28, lineCap: 'round', lineJoin: 'round' } }).addTo(map);
+  }
+}
+
 function setSelMarker(ll) {
   if (state.selMarker) { map.removeLayer(state.selMarker); state.selMarker = null; }
+  setSelLine(null);
   if (ll) state.selMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="sel-pin"></div>', iconSize: [26, 26], iconAnchor: [3, 30] }), keyboard: false, interactive: false }).addTo(map);
 }
 
@@ -673,9 +733,10 @@ async function selectAddress(street, house, { layer = null, pan = true } = {}) {
   }
   select(sel);
   if (found) setSelMarker(sel.ll);
+  else { setSelMarker(null); if (onStreet) setSelLine(onStreet.feature); }
   if (pan) {
-    if (found) map.setView(sel.ll, Math.max(map.getZoom(), 17));
-    else if (onStreet) map.fitBounds(onStreet.getBounds(), { maxZoom: 17 });
+    if (found) showOnMap(sel.ll, Math.max(map.getZoom(), 17));
+    else if (onStreet) showOnMap(onStreet.getBounds(), 17);
   }
   if (!exact && !layer) {
     const geo = await geocode(street, house);
@@ -687,7 +748,7 @@ async function selectAddress(street, house, { layer = null, pan = true } = {}) {
         ? 'Точне місце за даними Visicom. На карті цей будинок поки має іншу або приблизну адресу.'
         : 'Точне місце за даними Visicom.');
       setSelMarker(geo);
-      if (pan) map.setView(geo, 18);
+      if (pan) showOnMap(geo, 18);
       renderCards();
     }
   }
@@ -698,6 +759,7 @@ function selectFeature(layer) {
   if (p.q === 'street') {
     select({ kind: 'street', feature: f });
     setSelMarker(null);
+    setSelLine(f);
   } else {
     const list = String(p.a).split('; ');
     const split = list.length === 1 ? splitAddress(list[0]) : null;
@@ -771,14 +833,13 @@ $('legend').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.targ
 
 function setMode(mode) {
   state.mode = mode;
-  for (const [id, m] of [['mode-groups', 'groups'], ['mode-now', 'now']]) {
-    $(id).classList.toggle('active', mode === m);
-    $(id).setAttribute('aria-selected', String(mode === m));
+  for (const b of document.querySelectorAll('[data-mode]')) {
+    b.classList.toggle('active', b.dataset.mode === mode);
+    b.setAttribute('aria-selected', String(b.dataset.mode === mode));
   }
   restyle();
 }
-$('mode-groups').onclick = () => setMode('groups');
-$('mode-now').onclick = () => setMode('now');
+for (const b of document.querySelectorAll('[data-mode]')) b.addEventListener('click', () => setMode(b.dataset.mode));
 
 /* ---------- Visicom geocoding (search only, kept in memory) ---------- */
 
@@ -975,7 +1036,7 @@ $('locate').addEventListener('click', () => {
     const ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
     if (state.meMarker) map.removeLayer(state.meMarker);
     state.meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me-pin"></div>', iconSize: [18, 18] }), interactive: false }).addTo(map);
-    map.setView(ll, 18);
+    showOnMap(ll, 18);
     let hit = buildingAt(ll);
     if (!hit) {
       let best = 60;
@@ -1206,8 +1267,13 @@ async function loadLive() {
     const r = await fetch(`${LIVE_URL}?t=${Math.floor(Date.now() / 60000)}`, { cache: 'no-cache' });
     if (!r.ok) return null;
     const j = await r.json();
-    if (Date.now() - new Date(j.updated).getTime() > LIVE_MAX_AGE) return null;
-    state.live = j;
+    if (Date.now() - new Date(j.updated).getTime() > LIVE_MAX_AGE) {
+      // Too old: outages in it may be long over. Drop it (also an older copy loaded earlier).
+      state.live = null; state.liveStale = j.updated; state.outages = new Map();
+      renderNews();
+      return null;
+    }
+    state.live = j; state.liveStale = null;
     indexOutages();
     renderNews();
     return j.schedule?.fact && j.schedule?.preset ? { ...j.schedule, from: `live:${j.schedule.from}` } : null;
@@ -1272,7 +1338,8 @@ function refresh() { restyle(); renderCards(); renderNews(); }
   renderStatus();
 
   // Open a shared link (#street|house), else the saved address.
-  const hash = decodeURIComponent(location.hash.slice(1));
+  let hash = '';
+  try { hash = decodeURIComponent(location.hash.slice(1)); } catch (e) { /* broken link */ }
   const [hs, hh] = hash.split('|');
   if (hs && hh && groupsOf(hs, hh).length) selectAddress(hs, hh);
   else if (state.my?.kind === 'addr' && groupsOf(state.my.street, state.my.house).length) selectAddress(state.my.street, state.my.house, { pan: true });
