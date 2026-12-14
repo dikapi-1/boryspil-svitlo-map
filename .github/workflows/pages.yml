@@ -31,7 +31,8 @@ jobs:
           VISICOM_KEY: ${{ secrets.VISICOM_KEY }}
         run: |
           if [ -n "$VISICOM_KEY" ]; then
-            sed -i "s/VISICOM_KEY: ''/VISICOM_KEY: '${VISICOM_KEY}'/" site/config.js
+            # Not sed: a key with / or & in it would break the replacement.
+            node -e 'const fs=require("fs");const f="site/config.js";fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("VISICOM_KEY: '"''"'","VISICOM_KEY: "+JSON.stringify(process.env.VISICOM_KEY)))'
             echo "Visicom key inserted"
           else
             echo "No VISICOM_KEY secret, address search uses map data only"
