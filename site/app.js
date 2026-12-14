@@ -762,7 +762,8 @@ function pastTotals(group, n) {
   let days = 0, off = 0, maybe = 0;
   for (let i = 1; i <= n; i++) {
     const v = state.history?.days?.[kyivDate(-i)];
-    if (!v?.g || v.partial) continue;
+    // "none": the source had no schedule for that day, which is unknown rather than zero hours.
+    if (!v?.g || v.partial || v.missing || v.none) continue;
     days++;
     const [o, m] = v.g[group] || [0, 0];
     off += o; maybe += m;
@@ -788,8 +789,8 @@ function statsPart(groups) {
     for (let i = 13; i >= 0; i--) {
       const d = kyivDate(-i), v = H.days[d];
       const [o, m] = v?.g?.[g] || [0, 0];
-      const known = v?.g && !v.missing;
-      const label = `${d.slice(8, 10)}.${d.slice(5, 7)}: ${known ? `без світла ${fmtH(o)} год${m ? `, можливо ще ${fmtH(m)}` : ''}${i === 0 ? ' (сьогодні, за графіком)' : ''}` : 'немає даних'}`;
+      const known = v?.g && !v.missing && !v.none;
+      const label = `${d.slice(8, 10)}.${d.slice(5, 7)}: ${known ? `без світла ${fmtH(o)} год${m ? `, можливо ще ${fmtH(m)}` : ''}${i === 0 ? ' (сьогодні, за графіком)' : ''}` : v?.none ? 'графіка відключень не було' : 'немає даних'}`;
       bars.push(`<span class="bar${known ? '' : ' nodata'}${i === 0 ? ' today' : ''}" title="${label}" aria-label="${label}">
         <i class="m" style="height:${(m / 24) * 100}%"></i><i class="o" style="height:${(o / 24) * 100}%"></i></span>`);
     }
