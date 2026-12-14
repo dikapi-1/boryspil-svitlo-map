@@ -7,12 +7,20 @@
 // the salt changes every day, and every report is deleted after KEEP_MIN minutes.
 // The address must exist in the site's groups.json, so the group is taken from DTEK data, not from the visitor.
 //
+// Notifications before an outage (Web Push, see push.js):
+// GET  /push/key          the public key browsers need to subscribe
+// POST /push/subscribe    { subscription, groups, lead } saves or updates a subscription
+// POST /push/unsubscribe  { endpoint }
+// POST /push/test         { endpoint } sends a test notification right away
+// Every 5 minutes the worker reads the schedule and sends what is due.
+//
 // Every 30 minutes (cron trigger in wrangler.toml) the worker also checks that the data workflows
 // on GitHub ran recently and starts them if not: GitHub's own `schedule` events are often late or
 // skipped. Needs the worker secret GH_TOKEN (fine-grained token, this repository, Actions: write);
 // without it the check does nothing.
 import { DurableObject } from 'cloudflare:workers';
 import { kickWorkflows } from './kick.js';
+import { cleanSubscription, due, newVapidKeys, send } from './push.js';
 
 const WINDOW_MIN = 120; // reports shown on the map
 const KEEP_MIN = 180; // reports deleted after this
@@ -25,6 +33,10 @@ const MIN_GAP_S = 15; // seconds between two reports from one IP or device
 const PER_DAY = 20000; // all reports per day, keeps the free plan's write limit safe
 const GROUPS_TTL = 6 * 3600 * 1000;
 const CACHE_MS = 20 * 1000;
+const MAX_SUBS = 30000; // push subscriptions, far above what one town needs
+const PUSH_BATCH = 15; // notifications per run; the rest go in the next run a second later
+const SCHEDULE_TTL = 4 * 60 * 1000;
+const LIVE_MAX_AGE = 3 * 3600 * 1000;
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', ...headers },
@@ -45,6 +57,11 @@ function cors(request, env) {
 
 export default {
   async scheduled(event, env, ctx) {
+    if (event.cron === '*/5 * * * *') {
+      const stub = env.REPORTS.get(env.REPORTS.idFromName('boryspil'));
+      ctx.waitUntil(stub.pushTick().then((log) => console.log(log)).catch((e) => console.error(e)));
+      return;
+    }
     ctx.waitUntil(kickWorkflows(env).then((log) => console.log(log.join('; '))).catch((e) => console.error(e)));
   },
 
@@ -63,6 +80,18 @@ export default {
         try { body = await request.json(); } catch (e) { return json({ error: 'Некоректний запит' }, 400, h); }
         const ip = request.headers.get('cf-connecting-ip') || '';
         const r = await stub.report(body, ip);
+        return json(r.body, r.status, h);
+      }
+      if (url.pathname === '/push/key' && request.method === 'GET') {
+        return json({ key: await stub.pushKey() }, 200, { ...h, 'cache-control': 'public, max-age=3600' });
+      }
+      if (url.pathname.startsWith('/push/') && request.method === 'POST') {
+        if (!h['access-control-allow-origin']) return json({ error: 'Недозволене джерело запиту' }, 403, h);
+        let body;
+        try { body = await request.json(); } catch (e) { return json({ error: 'Некоректний запит' }, 400, h); }
+        const op = url.pathname.slice(6);
+        if (!['subscribe', 'unsubscribe', 'test'].includes(op)) return json({ error: 'Not found' }, 404, h);
+        const r = await stub.push(op, body);
         return json(r.body, r.status, h);
       }
       if (url.pathname === '/') return json({ ok: true, service: 'svitlo-reports' }, 200, h);
@@ -84,6 +113,14 @@ export class Reports extends DurableObject {
     this.sql.exec('CREATE INDEX IF NOT EXISTS reports_ts ON reports (ts)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS reports_addr ON reports (street, house)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
+    // Push subscriptions: only the push address, its keys, the groups and the lead time. No address
+    // of the house and nothing about the person.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS subs (
+      endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, groups TEXT NOT NULL,
+      lead INTEGER NOT NULL, created INTEGER NOT NULL, sent TEXT NOT NULL DEFAULT '[]', tested INTEGER NOT NULL DEFAULT 0)`);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS push_queue (id INTEGER PRIMARY KEY, endpoint TEXT NOT NULL, payload TEXT NOT NULL)');
+    this.schedule = null;
+    this.scheduleAt = 0;
     this.groups = null;
     this.groupsAt = 0;
     this.cache = null;
@@ -192,7 +229,105 @@ export class Reports extends DurableObject {
   async alarm() {
     this.sql.exec('DELETE FROM reports WHERE ts < ?', Date.now() - KEEP_MIN * 60000);
     this.cache = null;
+    const queued = await this.drainPush();
     const left = this.sql.exec('SELECT COUNT(*) AS n FROM reports').one().n;
-    if (left) await this.ctx.storage.setAlarm(Date.now() + 30 * 60 * 1000);
+    if (queued) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    else if (left) await this.ctx.storage.setAlarm(Date.now() + 30 * 60 * 1000);
+  }
+
+  /* ---------- push notifications ---------- */
+
+  /** VAPID keys, made once on first use and kept in this object's storage. */
+  async vapid() {
+    let v = this.kvGet('vapid');
+    if (!v) {
+      v = JSON.stringify(await newVapidKeys());
+      this.kvSet('vapid', v);
+    }
+    return JSON.parse(v);
+  }
+
+  async pushKey() { return (await this.vapid()).publicKey; }
+
+  async push(op, body) {
+    if (op === 'unsubscribe') {
+      this.sql.exec('DELETE FROM subs WHERE endpoint = ?', String(body?.endpoint || ''));
+      return { status: 200, body: { ok: true } };
+    }
+    if (op === 'test') {
+      const sub = this.sql.exec('SELECT * FROM subs WHERE endpoint = ?', String(body?.endpoint || '')).toArray()[0];
+      if (!sub) return { status: 404, body: { error: 'Підписку не знайдено, увімкніть сповіщення ще раз' } };
+      if (Date.now() - sub.tested < 30000) return { status: 429, body: { error: 'Зачекайте пів хвилини' } };
+      this.sql.exec('UPDATE subs SET tested = ? WHERE endpoint = ?', Date.now(), sub.endpoint);
+      const r = await send(sub, {
+        title: 'Сповіщення працюють', body: `Попередимо за ${sub.lead} хв до вимкнення світла в черзі ${JSON.parse(sub.groups).join(', ')}.`, tag: 'test', url: './',
+      }, await this.vapid(), this.env.PUSH_SUBJECT, 300);
+      if (r.gone) this.sql.exec('DELETE FROM subs WHERE endpoint = ?', sub.endpoint);
+      return r.ok ? { status: 200, body: { ok: true } } : { status: 502, body: { error: `Сервер сповіщень браузера відповів ${r.status}` } };
+    }
+    const c = cleanSubscription(body);
+    if (c.error) return { status: 400, body: { error: c.error } };
+    const exists = this.sql.exec('SELECT 1 FROM subs WHERE endpoint = ?', c.endpoint).toArray().length;
+    if (!exists && this.sql.exec('SELECT COUNT(*) AS n FROM subs').one().n >= MAX_SUBS) {
+      return { status: 503, body: { error: 'Забагато підписок, спробуйте пізніше' } };
+    }
+    this.sql.exec(`INSERT INTO subs (endpoint, p256dh, auth, groups, lead, created) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, groups = excluded.groups, lead = excluded.lead`,
+    c.endpoint, c.p256dh, c.auth, JSON.stringify(c.groups), c.lead, Date.now());
+    return { status: 200, body: { ok: true } };
+  }
+
+  /** The newest DTEK schedule: the site's live data, or outage-data-ua when that is old. */
+  async loadSchedule() {
+    if (this.schedule && Date.now() - this.scheduleAt < SCHEDULE_TTL) return this.schedule;
+    try {
+      const r = await fetch(`${this.env.LIVE_URL}?t=${Math.floor(Date.now() / 60000)}`);
+      if (r.ok) {
+        const j = await r.json();
+        if (Date.now() - new Date(j.updated).getTime() < LIVE_MAX_AGE && j.schedule?.fact) {
+          this.schedule = j.schedule; this.scheduleAt = Date.now();
+          return this.schedule;
+        }
+      }
+    } catch (e) { /* try the other source */ }
+    try {
+      const r = await fetch(this.env.SCHEDULE_URL);
+      if (r.ok) { const j = await r.json(); if (j.fact) { this.schedule = j; this.scheduleAt = Date.now(); } }
+    } catch (e) { /* keep the old copy */ }
+    return this.schedule;
+  }
+
+  /** Every 5 minutes: queue the notifications that are due and send the first batch. */
+  async pushTick(now = Date.now()) {
+    const subs = this.sql.exec('SELECT endpoint, groups, lead, sent FROM subs').toArray()
+      .map((s) => ({ ...s, groups: JSON.parse(s.groups), sent: JSON.parse(s.sent) }));
+    if (!subs.length) return 'push: no subscriptions';
+    const schedule = await this.loadSchedule();
+    if (!schedule) return 'push: no schedule';
+    const list = due(schedule, subs, now);
+    const sentBy = new Map(subs.map((s) => [s.endpoint, s.sent]));
+    for (const d of list) {
+      this.sql.exec('INSERT INTO push_queue (endpoint, payload) VALUES (?, ?)', d.endpoint, JSON.stringify(d.payload));
+      this.sql.exec('UPDATE subs SET sent = ? WHERE endpoint = ?', JSON.stringify([d.key, ...sentBy.get(d.endpoint)].slice(0, 8)), d.endpoint);
+    }
+    const left = await this.drainPush();
+    if (left) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    return `push: ${subs.length} subscriptions, ${list.length} due, ${left} left in queue`;
+  }
+
+  /** Sends up to PUSH_BATCH queued notifications. Returns how many are still queued. */
+  async drainPush() {
+    const rows = this.sql.exec('SELECT q.id, q.payload, s.endpoint, s.p256dh, s.auth FROM push_queue q LEFT JOIN subs s ON s.endpoint = q.endpoint ORDER BY q.id LIMIT ?', PUSH_BATCH).toArray();
+    if (!rows.length) return 0;
+    const keys = await this.vapid();
+    await Promise.all(rows.map(async (r) => {
+      this.sql.exec('DELETE FROM push_queue WHERE id = ?', r.id);
+      if (!r.endpoint) return; // unsubscribed meanwhile
+      try {
+        const res = await send(r, JSON.parse(r.payload), keys, this.env.PUSH_SUBJECT);
+        if (res.gone) this.sql.exec('DELETE FROM subs WHERE endpoint = ?', r.endpoint);
+      } catch (e) { /* one failed message must not stop the others */ }
+    }));
+    return this.sql.exec('SELECT COUNT(*) AS n FROM push_queue').one().n;
   }
 }

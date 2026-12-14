@@ -320,6 +320,36 @@ details.stats summary span { font-weight: 400; color: var(--muted); font-size: 1
 .stat .bar.today .o { opacity: .7; }
 .stat .bar.nodata { background: repeating-linear-gradient(135deg, #f2f2f5 0 4px, #e6e6ea 4px 8px); }
 
+
+/* ---------- app: notifications, install, offline ---------- */
+.notify { margin-top: 12px; padding: 12px; border-radius: 12px; background: #f2f2f5; }
+.notify.is-on { background: #eef4fd; }
+.nt-head { font-weight: 700; font-size: 15px; margin-bottom: 6px; }
+.nt-on { font-size: 14px; margin-bottom: 8px; }
+.nt-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.notify .actions { margin-top: 10px; }
+.notify .small { margin-top: 8px; }
+.notify button:disabled { opacity: .6; cursor: wait; }
+.ios-share {
+  display: inline-block; width: 14px; height: 17px; vertical-align: -3px; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 17' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 1v10M3.5 4.5 7 1l3.5 3.5M4.5 7H2v9h10V7H9.5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 17' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 1v10M3.5 4.5 7 1l3.5 3.5M4.5 7H2v9h10V7H9.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.install-card { display: flex; gap: 12px; align-items: flex-start; background: var(--card); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); font-size: 13.5px; }
+.install-card img { border-radius: 10px; flex: none; }
+.install-card .txt b { font-size: 15px; display: block; margin-bottom: 2px; }
+.install-card .actions { margin-top: 8px; }
+#offline {
+  position: fixed; z-index: 1002; left: calc(var(--side) + 12px); top: 12px; background: var(--ink); color: #fff;
+  padding: 7px 12px; border-radius: 10px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100% - var(--side) - 24px);
+}
+@media (max-width: 760px) {
+  #offline { left: 12px; top: auto; bottom: calc(var(--peek, 190px) + 12px); max-width: calc(100% - 24px); }
+}
+[data-theme=dark] .notify { background: #23262e; }
+[data-theme=dark] .notify.is-on { background: #1c2636; }
+[data-theme=dark] #offline { background: #ececf1; color: #121419; }
+
 /* ---------- dark theme (system setting or the button on the map) ---------- */
 [data-theme=dark] {
   color-scheme: dark;
