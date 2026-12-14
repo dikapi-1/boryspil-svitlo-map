@@ -307,6 +307,19 @@ h1, h2, h3 { margin: 0; }
 #legend .rtoggle { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; color: #3a3a3c; cursor: pointer; }
 #legend .rtoggle input { margin: 2px 0 0; }
 
+/* ---------- statistics ---------- */
+details.stats { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+details.stats summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+details.stats summary span { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 4px; }
+.stat .bars { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; height: 64px; align-items: end; margin-top: 8px; }
+.stat .bar { position: relative; height: 100%; background: #f2f2f5; border-radius: 4px; overflow: hidden; display: flex; flex-direction: column-reverse; }
+.stat .bar i { display: block; width: 100%; flex: none; }
+.stat .bar .o { background: var(--off); order: 1; }
+.stat .bar .m { background: #f2cf5b; order: 2; }
+.stat .bar.today { outline: 1.5px dashed #9a9aa0; outline-offset: -1.5px; }
+.stat .bar.today .o { opacity: .7; }
+.stat .bar.nodata { background: repeating-linear-gradient(135deg, #f2f2f5 0 4px, #e6e6ea 4px 8px); }
+
 /* ---------- dark theme (system setting or the button on the map) ---------- */
 [data-theme=dark] {
   color-scheme: dark;
@@ -350,3 +363,5 @@ h1, h2, h3 { margin: 0; }
 [data-theme=dark] .maplibregl-ctrl-attrib { background: rgba(28, 31, 38, .8); color: #aaa; }
 [data-theme=dark] .maplibregl-ctrl-attrib a { color: #ccc; }
 [data-theme=dark] .maplibregl-ctrl-attrib-button { filter: invert(1); }
+[data-theme=dark] .stat .bar { background: #2a2d35; }
+[data-theme=dark] .stat .bar.nodata { background: repeating-linear-gradient(135deg, #2a2d35 0 4px, #23262e 4px 8px); }

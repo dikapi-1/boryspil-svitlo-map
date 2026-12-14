@@ -752,6 +752,65 @@ function timeline(group, offset) {
     <div class="periods">${text}</div></div>`;
 }
 
+/* ---------- statistics: hours without power by the schedule ---------- */
+
+const fmtH = (h) => String(Math.round(h * 10) / 10).replace('.', ',');
+const dayWordN = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'день' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'дні' : 'днів');
+
+/** Hours off for a group over the last `n` days before today (final days only). */
+function pastTotals(group, n) {
+  let days = 0, off = 0, maybe = 0;
+  for (let i = 1; i <= n; i++) {
+    const v = state.history?.days?.[kyivDate(-i)];
+    if (!v?.g || v.partial) continue;
+    days++;
+    const [o, m] = v.g[group] || [0, 0];
+    off += o; maybe += m;
+  }
+  return { days, off, maybe };
+}
+
+/** Average hours off per day over the last `n` days, across all groups. */
+function townAverage(n) {
+  let sum = 0, cnt = 0;
+  for (const g of GROUPS) { const t = pastTotals(g, n); if (t.days) { sum += t.off / t.days; cnt++; } }
+  return cnt ? sum / cnt : null;
+}
+
+function statsPart(groups) {
+  const H = state.history;
+  if (!H?.days) return '';
+  const blocks = groups.slice(0, 3).map((g) => {
+    const week = pastTotals(g, 7), month = pastTotals(g, 30);
+    if (!week.days && !month.days) return '';
+    // Last 14 days and today: bars of hours off (solid) and possible outages (light).
+    const bars = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = kyivDate(-i), v = H.days[d];
+      const [o, m] = v?.g?.[g] || [0, 0];
+      const known = v?.g && !v.missing;
+      const label = `${d.slice(8, 10)}.${d.slice(5, 7)}: ${known ? `без світла ${fmtH(o)} год${m ? `, можливо ще ${fmtH(m)}` : ''}${i === 0 ? ' (сьогодні, за графіком)' : ''}` : 'немає даних'}`;
+      bars.push(`<span class="bar${known ? '' : ' nodata'}${i === 0 ? ' today' : ''}" title="${label}" aria-label="${label}">
+        <i class="m" style="height:${(m / 24) * 100}%"></i><i class="o" style="height:${(o / 24) * 100}%"></i></span>`);
+    }
+    const avg = townAverage(7);
+    const perDay = week.days ? week.off / week.days : 0;
+    const cmp = avg == null || !week.days ? '' : Math.abs(perDay - avg) < 0.5 ? ', як у середньому по місту'
+      : perDay > avg ? `, більше за середнє по місту (${fmtH(avg)})` : `, менше за середнє по місту (${fmtH(avg)})`;
+    return `<div class="stat">
+      ${groups.length > 1 ? `<div class="small" style="margin-top:6px"><b>Черга ${g}</b></div>` : ''}
+      <div class="bars">${bars.join('')}</div>
+      <div class="axis"><span>${kyivDate(-13).slice(8, 10)}.${kyivDate(-13).slice(5, 7)}</span><span>сьогодні</span></div>
+      <div class="periods">${week.days ? `За ${week.days} ${dayWordN(week.days)}: <b>${fmtH(week.off)} год</b> без світла, ${fmtH(perDay)} год на добу${cmp}.` : ''}
+      ${month.days > week.days ? ` За ${month.days} ${dayWordN(month.days)}: ${fmtH(month.off)} год.` : ''}</div>
+    </div>`;
+  }).join('');
+  if (!blocks) return '';
+  const head = (() => { const w = pastTotals(groups[0], 7); return w.days ? `за ${w.days} ${dayWordN(w.days)} ${fmtH(w.off)} год без світла` : ''; })();
+  return `<details class="stats"${state.statsOpen ? ' open' : ''}><summary>Статистика відключень <span>${head}</span></summary>
+    ${blocks}<div class="small">За графіком ДТЕК: години, коли світла немає (темне) і коли можливе відключення (світле).</div></details>`;
+}
+
 function schedulePart(groups) {
   if (!state.schedule) return '<div class="small">Графік ще завантажується…</div>';
   let html = '';
@@ -795,6 +854,7 @@ function placeCard(sel) {
     ${sel.kind === 'group' ? '' : badges(groups)}
     <div data-peek-end>${out ? outageBlock(out) : ''}${groups.length ? statusBlocks(groups, outageActive(out)) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
     ${groups.length ? schedulePart(groups) : ''}
+    ${groups.length ? statsPart(groups) : ''}
     ${residentsBlock(sel)}
     ${groups.length ? liveNotes(groups) : ''}
     ${notes}
@@ -880,6 +940,7 @@ function renderCards() {
   updatePeek();
 }
 
+$('cards').addEventListener('toggle', (e) => { if (e.target.matches('details.stats')) state.statsOpen = e.target.open; }, true);
 $('cards').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act],[data-group],[data-house]');
   if (!b) return;
@@ -1633,6 +1694,8 @@ function refresh() { restyle(); renderCards(); renderNews(); }
 (async function init() {
   layoutTop();
   if (MOBILE.matches) closeSheet();
+  // Statistics load on their own: the map does not wait for them.
+  fetch('data/history.json').then((r) => r.json()).then((h) => { state.history = h; renderCards(); }).catch(() => {});
   const [geo, zones, groupsData, meta, schedule] = await Promise.all([
     fetch('data/map.geojson').then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
     fetch('data/zones.geojson').then((r) => r.json()).catch(() => null),

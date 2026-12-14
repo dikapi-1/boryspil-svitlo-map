@@ -50,6 +50,11 @@ jobs:
           WIKIMAPIA_KEY: ${{ secrets.WIKIMAPIA_KEY }}
         run: npm run wikimapia || echo "Wikimapia refresh failed, keeping old file"
 
+      - name: Outage statistics (hours without power per group per day)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node collector/history.mjs || echo "History update failed, keeping old file"
+
       - name: Build map layer
         if: hashFiles('data/osm.json') != ''
         run: npm run build
