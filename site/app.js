@@ -270,12 +270,18 @@ function liveNotes(groups) {
   return out.join('');
 }
 
+// Posts the visitor expanded stay expanded when the news block is redrawn every minute.
+const expandedPosts = new Set();
+
 function newsPost(p) {
   const photo = p.photo ? ' <span class="photo-tag">фото</span>' : '';
-  return `<div class="post ${p.kind}">
+  const text = p.text.replace(/\n{2,}/g, '\n');
+  const long = text.split('\n').length > 5 || text.length > 260;
+  const open = expandedPosts.has(p.url);
+  return `<div class="post ${p.kind}" data-url="${escapeHtml(p.url)}">
     <div class="meta"><span class="tag">${POST_KIND[p.kind] || 'Новина'}</span>${escapeHtml(p.source)} · ${ago(p.date)}${p.edited ? ' · змінено' : ''}</div>
-    <div class="text">${escapeHtml(clip(p.text.replace(/\n{2,}/g, '\n'), 320)) || '<i>Без тексту</i>'}${photo}</div>
-    <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Відкрити в Telegram</a></div>`;
+    <div class="text${long ? (open ? ' full' : ' clamp') : ''}">${escapeHtml(clip(text, 600)) || '<i>Без тексту</i>'}${photo}</div>
+    ${long ? `<button type="button" class="more">${open ? 'Згорнути' : 'Показати повністю'}</button>` : ''}<a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Відкрити в Telegram</a></div>`;
 }
 
 /** "Що відбувається": outages by address, schedule changes, Telegram posts. */
@@ -345,6 +351,16 @@ function renderNews() {
 }
 
 $('news').addEventListener('click', (e) => {
+  const more = e.target.closest('.more, .text.clamp, .text.full');
+  if (more) {
+    const post = more.closest('.post'), text = post.querySelector('.text');
+    const full = text.classList.toggle('full');
+    if (full) expandedPosts.add(post.dataset.url); else expandedPosts.delete(post.dataset.url);
+    text.classList.toggle('clamp', !full);
+    const btn = post.querySelector('.more');
+    if (btn) btn.textContent = full ? 'Згорнути' : 'Показати повністю';
+    return;
+  }
   const b = e.target.closest('[data-street]');
   if (!b) return;
   const street = b.dataset.street;
@@ -1059,26 +1075,70 @@ $('locate').addEventListener('click', () => {
 const sheet = $('sheet');
 function openSheet() { if (MOBILE.matches) { sheet.classList.add('open'); sheet.classList.remove('peek'); } }
 function closeSheet() { sheet.classList.remove('open'); sheet.classList.add('peek'); $('sheet-body').scrollTop = 0; }
-$('handle').addEventListener('click', () => (sheet.classList.contains('open') ? closeSheet() : openSheet()));
 
-let dragY = null;
-$('handle').addEventListener('touchstart', (e) => { dragY = e.touches[0].clientY; }, { passive: true });
-$('handle').addEventListener('touchend', (e) => {
-  if (dragY == null) return;
-  const dy = e.changedTouches[0].clientY - dragY;
-  dragY = null;
-  if (dy < -30) openSheet(); else if (dy > 30) closeSheet();
-});
-// Swiping down on the sheet's top edge while scrolled to the top also closes it.
-$('sheet-body').addEventListener('touchstart', (e) => { dragY = $('sheet-body').scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
-$('sheet-body').addEventListener('touchend', (e) => {
-  if (dragY == null) return;
-  const dy = e.changedTouches[0].clientY - dragY;
-  dragY = null;
-  if (dy > 60 && sheet.classList.contains('open')) closeSheet();
+// Dragging the sheet: it follows the finger and snaps open or collapsed on release, by where it
+// was let go and how fast it was moving. Works from the handle, from the collapsed sheet, and from
+// the open sheet when its content is scrolled to the top (pulling down then collapses it).
+const drag = { y0: null, active: false, base: 0, ty: 0, v: 0, lastY: 0, lastT: 0, endedAt: 0 };
+const peekOffset = () => sheet.offsetHeight - (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--peek'), 10) || 190);
+
+sheet.addEventListener('touchstart', (e) => {
+  if (!MOBILE.matches || e.touches.length !== 1) { drag.y0 = null; return; }
+  const open = sheet.classList.contains('open');
+  const inBody = !!e.target.closest('#sheet-body');
+  // Inside the open sheet, a touch on scrolled content just scrolls it.
+  if (open && inBody && $('sheet-body').scrollTop > 0) { drag.y0 = null; return; }
+  drag.y0 = drag.lastY = e.touches[0].clientY;
+  drag.lastT = e.timeStamp;
+  drag.v = 0;
+  drag.active = false;
+  drag.fromOpenBody = open && inBody;
+  drag.base = open ? 0 : peekOffset();
+}, { passive: true });
+
+sheet.addEventListener('touchmove', (e) => {
+  if (drag.y0 == null) return;
+  const y = e.touches[0].clientY, dy = y - drag.y0;
+  if (!drag.active) {
+    if (Math.abs(dy) < 6) return;
+    // In the open sheet an upward swipe scrolls the content instead.
+    if (drag.fromOpenBody && dy < 0) { drag.y0 = null; return; }
+    drag.active = true;
+    sheet.classList.add('dragging');
+  }
+  e.preventDefault();
+  const max = peekOffset();
+  let ty = drag.base + dy;
+  if (ty < 0) ty /= 4; // a little resistance past the ends
+  else if (ty > max) ty = max + (ty - max) / 4;
+  drag.ty = ty;
+  sheet.style.transform = `translateY(${ty}px)`;
+  const dt = e.timeStamp - drag.lastT;
+  if (dt > 0) drag.v = 0.8 * ((y - drag.lastY) / dt) + 0.2 * drag.v;
+  drag.lastY = y; drag.lastT = e.timeStamp;
+}, { passive: false });
+
+function endDrag() {
+  if (drag.y0 == null) return;
+  drag.y0 = null;
+  if (!drag.active) return;
+  drag.active = false;
+  drag.endedAt = Date.now();
+  sheet.classList.remove('dragging');
+  sheet.style.transform = '';
+  // A flick decides by its direction; a slow drag by whether it passed the middle.
+  const open = drag.v < -0.35 ? true : drag.v > 0.35 ? false : drag.ty < peekOffset() / 2;
+  if (open) openSheet(); else closeSheet();
+}
+sheet.addEventListener('touchend', endDrag);
+sheet.addEventListener('touchcancel', endDrag);
+$('handle').addEventListener('click', () => {
+  if (Date.now() - drag.endedAt < 400) return;
+  if (sheet.classList.contains('open')) closeSheet(); else openSheet();
 });
 // Tapping the collapsed sheet opens it.
 $('sheet-body').addEventListener('click', (e) => {
+  if (Date.now() - drag.endedAt < 400) return;
   if (sheet.classList.contains('peek') && MOBILE.matches && !e.target.closest('button,a,[role=button]')) openSheet();
 });
 
