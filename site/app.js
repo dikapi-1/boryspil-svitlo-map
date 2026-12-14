@@ -130,7 +130,7 @@ function hoursBar(group) {
     + (d.kind === 'preset' ? '<div class="approx">Тижневий шаблон (фактичного графіка на сьогодні ще немає)</div>' : '');
 }
 
-function describe(addr, groups, q, center) {
+function describe(addr, groups, q, center, src) {
   const ns = nowState(groups);
   const list = String(addr).split('; ');
   const shown = list.length > 4 ? `${list.slice(0, 4).join('; ')} та ще ${list.length - 4}` : addr;
@@ -139,6 +139,7 @@ function describe(addr, groups, q, center) {
   html += `<div>Зараз за графіком: <b style="color:${ns.color}">${ns.label}</b></div>`;
   for (const g of groups) html += `<div style="margin-top:6px">Черга ${g} сьогодні:</div>${hoursBar(g)}`;
   if (q && q !== 'exact') html += '<div class="approx" style="margin-top:6px">Розташування на карті приблизне.</div>';
+  if (src === 'wm') html += '<div class="approx" style="margin-top:6px">Адресу будинку взято з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (CC BY-SA).</div>';
   if (center) html += osmHelp(center, q !== 'exact');
   return html;
 }
@@ -367,7 +368,7 @@ function renderStatus(meta) {
     pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5 }),
     onEachFeature: (f, l) => {
       f.__center = l.getBounds ? l.getBounds().getCenter() : l.getLatLng();
-      l.bindPopup(() => (f.properties.q === 'street' ? describeStreet(f) : describe(f.properties.a, f.properties.g, f.properties.q, f.__center)), { maxHeight: 320 });
+      l.bindPopup(() => (f.properties.q === 'street' ? describeStreet(f) : describe(f.properties.a, f.properties.g, f.properties.q, f.__center, f.properties.src)), { maxHeight: 320 });
     },
   }).addTo(map);
   restyle();

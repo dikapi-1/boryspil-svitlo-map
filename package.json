@@ -6,6 +6,7 @@
   "scripts": {
     "osm": "node collector/fetch-osm.mjs",
     "collect": "node collector/collect-groups.mjs",
+    "wikimapia": "node collector/fetch-wikimapia.mjs",
     "build": "node collector/build-map.mjs",
     "test": "node --test"
   },

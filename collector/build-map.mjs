@@ -6,6 +6,12 @@ import { matchAddresses } from '../lib/match.mjs';
 
 const osm = JSON.parse(await fs.readFile('data/osm.json', 'utf8'));
 const groups = JSON.parse(await fs.readFile('site/data/groups.json', 'utf8'));
+// Optional: addressed outlines from Wikimapia (collector/fetch-wikimapia.mjs).
+try {
+  osm.extra = JSON.parse(await fs.readFile('data/wikimapia.json', 'utf8')).items;
+} catch {
+  osm.extra = [];
+}
 
 const { features, stats, unplaced } = matchAddresses(osm, groups);
 await fs.writeFile('site/data/map.geojson', JSON.stringify({ type: 'FeatureCollection', features }));

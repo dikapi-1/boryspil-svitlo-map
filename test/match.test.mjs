@@ -45,3 +45,24 @@ test('first name may be missing in OSM', () => {
   const { stats } = matchAddresses(osm, { streets: { 'вул. Франка Івана': { '5': '1.1' } } });
   assert.equal(stats.exact, 1);
 });
+
+test('Wikimapia outlines give addresses; OSM addresses win', () => {
+  const osm = {
+    buildings: [
+      { id: 1, s: null, h: null, g: sq(50.35, 30.95) }, // a house inside a Wikimapia plot
+      { id: 2, s: 'вулиця Гоголя', h: '7', g: sq(50.36, 30.95) },
+    ],
+    addrNodes: [],
+    streets: [],
+    extra: [
+      { id: 11, s: 'вул. Гоголя', h: '5', g: sq(50.34995, 30.94995, 0.00015) }, // plot around building 1
+      { id: 12, s: 'вул. Гоголя', h: '9', g: sq(50.36, 30.95) }, // overlaps OSM "7": ignored
+      { id: 13, s: 'вул. Гоголя', h: '11', g: sq(50.37, 30.95) }, // no OSM building: outline used
+    ],
+  };
+  const { features, stats } = matchAddresses(osm, { streets: { 'вул. Гоголя': { '5': '1.1', '7': '2.1', '9': '3.1', '11': '4.1' } } });
+  assert.equal(stats.exact, 3);
+  assert.equal(stats.viaWikimapia, 2);
+  assert.equal(features.find((f) => f.properties.a === 'вул. Гоголя 5').properties.src, 'wm');
+  assert.equal(features.find((f) => f.properties.a === 'вул. Гоголя 7').properties.src, undefined);
+});
