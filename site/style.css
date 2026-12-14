@@ -237,7 +237,7 @@ h1, h2, h3 { margin: 0; }
 @media (max-width: 760px) {
   #mode-float {
     display: inline-flex; position: fixed; z-index: 999; left: 10px; top: calc(var(--top-h, 60px) + 8px);
-    box-shadow: var(--shadow); background: rgba(236, 236, 240, .95); backdrop-filter: blur(6px);
+    box-shadow: var(--shadow); background: #ececf0;
   }
   #mode-float button { padding: 7px 12px; font-size: 14px; }
   #legend-box .seg { display: none; }
