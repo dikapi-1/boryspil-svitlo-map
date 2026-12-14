@@ -478,12 +478,14 @@ function colorExpr() {
   for (const gk of state.groupKeys || []) {
     const g = gk.split(',');
     const vis = !state.focus || g.some((x) => state.focus.includes(x));
-    const col = !vis ? MUTED : state.mode === 'now' ? worstNow(g).color : GROUP_COLORS[g[0]] || '#9e9e9e';
+    const col = !vis ? MUTED : state.mode === 'now' ? nowColor(g) : GROUP_COLORS[g[0]] || '#9e9e9e';
     pairs.push(gk, col);
   }
   const base = pairs.length ? ['match', ['get', 'gk'], ...pairs, '#9e9e9e'] : '#9e9e9e';
   // Outages DTEK reports at the address (only in "power now" mode): feature-state "out" 1 = emergency, 2 = other.
-  return ['case', ['==', ['feature-state', 'out'], 1], EMERGENCY.color, ['==', ['feature-state', 'out'], 2], SLOT.off.color, base];
+  // 3: residents of the building say the power is on.
+  return ['case', ['==', ['feature-state', 'out'], 1], EMERGENCY.color, ['==', ['feature-state', 'out'], 2], SLOT.off.color,
+    ['==', ['feature-state', 'out'], 3], SLOT.on.color, base];
 }
 function focusExpr() {
   if (!state.focus) return true;
@@ -495,7 +497,7 @@ function zoneColorExpr() {
   const pairs = [];
   for (const g of GROUPS) {
     const vis = !state.focus || state.focus.includes(g);
-    pairs.push(g, !vis ? MUTED : state.mode === 'now' ? slotState(g).color : GROUP_COLORS[g]);
+    pairs.push(g, !vis ? MUTED : state.mode === 'now' ? nowColor([g]) : GROUP_COLORS[g]);
   }
   return ['match', ['get', 'g'], ...pairs, '#9e9e9e'];
 }
@@ -549,13 +551,22 @@ function restyle() {
   renderLegend();
 }
 
-/** In "power now" mode, buildings with an outage DTEK reports at their address get their own colour. */
+/** In "power now" mode, buildings with an outage DTEK reports at their address, or agreed residents' marks, get their own colour. */
 function applyOutageStates() {
   const want = new Map();
   if (state.mode === 'now' && state.outages.size) {
     for (const f of state.feats || []) {
       const o = featureOutage(f);
       if (o) want.set(f.id, isEmergency(o.reason) ? 1 : 2);
+    }
+  }
+  // Residents' agreed marks on a building beat both the schedule and DTEK's address data.
+  if (state.mode === 'now') {
+    for (const a of reports.byAddr.values()) {
+      const hv = houseVerdict(a);
+      if (!hv) continue;
+      const { found } = findOnMap(a.s, a.h);
+      if (found && found.id != null) want.set(found.id, hv === 'off' ? 2 : 3);
     }
   }
   for (const id of state.outageIds || []) if (!want.has(id)) map.setFeatureState({ source: 'data', id }, { out: 0 });
@@ -849,11 +860,12 @@ function placeCard(sel) {
   if (sel.kind === 'addr' && sel.ll) actions += '<button type="button" class="btn" data-act="zoom">На карті</button>';
   const notes = (sel.notes || []).map((n) => `<div class="note">${n}</div>`).join('');
   const out = sel.kind === 'addr' ? outageAt(sel.street, sel.house) : null;
+  const rs = groups.length && (sel.kind === 'addr' || sel.kind === 'group') ? realStatus(groups, sel.street, sel.house) : null;
   return `<article class="card place">
     <div class="card-label">${label}${isMy ? '' : '<button type="button" class="close" data-act="close" aria-label="Закрити">×</button>'}</div>
     <h3>${title}</h3>
     ${sel.kind === 'group' ? '' : badges(groups)}
-    <div data-peek-end>${out ? outageBlock(out) : ''}${groups.length ? statusBlocks(groups, outageActive(out)) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
+    <div data-peek-end>${rs ? realBlock(rs, groups) : ''}${out ? outageBlock(out) : ''}${groups.length ? statusBlocks(groups, outageActive(out) || !!rs) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
     ${groups.length ? schedulePart(groups) : ''}
     ${groups.length ? statsPart(groups) : ''}
     ${residentsBlock(sel)}
@@ -1144,7 +1156,7 @@ function renderLegend() {
     const rows = [SLOT.on, SLOT.maybe, SLOT.off, NO_DATA];
     if (state.outages.size) rows.splice(3, 0, EMERGENCY);
     el.innerHTML = rows.map((s) => `<div class="srow" style="--sc:${s.color}"><i></i>${s.label}</div>`).join('')
-      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}${state.outages.size ? ', а також відключення, про які ДТЕК повідомляє за адресами' : ''}.</span></div>`;
+      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}${state.outages.size ? ', відключення, про які ДТЕК повідомляє за адресами' : ''}. Якщо мешканці (2+ відмітки в будинку або відмітки з 3+ будинків черги за 45 хв) чи Telegram кажуть інакше, показано те, що відбувається насправді.</span></div>`;
   }
   el.insertAdjacentHTML('beforeend', reportsLegend());
 }
@@ -1526,13 +1538,14 @@ async function loadReports(fresh = false) {
     reports.byAddr = new Map((j.addresses || []).map((a) => [`${a.s}|${a.h}`, a]));
     reports.groups = j.groups || {};
     reports.windowMin = j.windowMin || 120;
+    reports.recentMin = j.recentMin || 45;
     reports.loaded = true;
     reports.error = false;
   } catch (e) {
     reports.error = true;
   }
   drawReports();
-  renderLegend();
+  if (state.mode === 'now') restyle(); else renderLegend();
   if (state.sel && (state.sel.kind === 'addr' || state.sel.kind === 'group')) renderCards();
 }
 
@@ -1637,6 +1650,107 @@ function reportsLegend() {
     : list.length ? `будинків з відмітками ${list.length} (💡 є світло: ${on}, ✕ немає: ${off})` : 'поки немає';
   return `<label class="rtoggle"><input type="checkbox" data-reports ${reports.show ? 'checked' : ''}>
     <span>Відмітки мешканців за ${hours} год: ${stat}</span></label>`;
+}
+
+/* ---------- real status: residents' reports and Telegram on top of the DTEK schedule ---------- */
+
+// The schedule says what should happen; residents and Telegram say what is happening. A status from them
+// needs agreement, so one person can't flip it: 2+ recent marks in one building with a majority, or 3+
+// buildings of the group leaning the same way and outnumbering the others.
+const GROUP_MIN_HOUSES = 3;
+const TG_MIN = 90; // a Telegram emergency post counts for this long
+
+/** Recent marks of one building: 'on' / 'off' when 2+ agree and outnumber the rest. */
+function houseVerdict(a) {
+  const r = a?.r;
+  if (!r) return null;
+  if (r.off >= 2 && r.off > r.on) return 'off';
+  if (r.on >= 2 && r.on > r.off) return 'on';
+  return null;
+}
+
+/** Which way one building leans on its recent marks (a single mark counts here). */
+function houseLean(a) {
+  const r = a.r;
+  if (!r || r.on + r.off === 0) return null;
+  return r.off > r.on ? 'off' : r.on > r.off ? 'on' : a.lastStatus;
+}
+
+function groupVerdicts() {
+  const per = {};
+  for (const a of reports.byAddr.values()) {
+    const lean = houseLean(a);
+    if (!lean) continue;
+    for (const g of a.g) {
+      const x = per[g] || (per[g] = { on: 0, off: 0, at: { on: '', off: '' } });
+      x[lean] += 1;
+      if (a.last > x.at[lean]) x.at[lean] = a.last;
+    }
+  }
+  const out = {};
+  for (const [g, x] of Object.entries(per)) {
+    for (const s of ['off', 'on']) {
+      const other = s === 'off' ? 'on' : 'off';
+      if (x[s] >= GROUP_MIN_HOUSES && x[s] > x[other]) out[g] = { status: s, n: x[s], at: x.at[s] };
+    }
+  }
+  return out;
+}
+
+/** Latest Telegram emergency post (last TG_MIN minutes) about one of these groups or this street. */
+function tgSignal(groups, street) {
+  const bare = street ? streetBare(street).toLowerCase() : '';
+  const since = Date.now() - TG_MIN * 60000;
+  for (const p of state.live?.posts || []) {
+    if (p.kind !== 'emergency' || new Date(p.date) < since) continue;
+    const text = String(p.text || '').toLowerCase();
+    if ((p.groups || []).some((g) => groups.includes(g)) || (bare.length >= 4 && text.includes(bare))) return p;
+  }
+  return null;
+}
+
+/** What residents and Telegram say about a place right now, or null. */
+function realStatus(groups, street = null, house = null) {
+  const mins = reports.recentMin || 45;
+  if (street) {
+    const a = reports.byAddr.get(`${street}|${house}`);
+    const hv = houseVerdict(a);
+    if (hv) {
+      const n = a.r[hv];
+      return { status: hv, src: 'house', at: a.last, sub: `${n} ${countWord(n)} мешканців цього будинку за ${mins} хв` };
+    }
+  }
+  const cands = [];
+  const gv = groupVerdicts();
+  for (const g of groups) {
+    const v = gv[g];
+    if (v) cands.push({ status: v.status, src: 'group', at: v.at, sub: `відмітки мешканців ${v.n} будинків черги ${g} за ${mins} хв` });
+  }
+  const tg = tgSignal(groups, street);
+  if (tg) cands.push({ status: 'off', src: 'tg', at: tg.date, sub: `${escapeHtml(tg.source)}: «${escapeHtml(clip(String(tg.text).replace(/\s+/g, ' '), 110))}»`, url: tg.url });
+  cands.sort((x, y) => (y.at > x.at ? 1 : -1));
+  return cands[0] || null;
+}
+
+/** Colour of a set of groups in "power now" mode: real status if there is one, else the schedule. */
+function nowColor(groups) {
+  const rs = realStatus(groups);
+  return rs ? SLOT[rs.status].color : worstNow(groups).color;
+}
+
+function realBlock(rs, groups) {
+  const plan = groups.length ? worstNow(groups) : NO_DATA;
+  const planOff = plan === SLOT.off, planOn = plan === SLOT.on;
+  const agree = (rs.status === 'off' && planOff) || (rs.status === 'on' && planOn);
+  const likely = rs.src === 'tg' || rs.src === 'group';
+  const main = rs.status === 'off' ? (likely ? 'Ймовірно, світла немає' : 'Світла немає') : (likely ? 'Ймовірно, світло є' : 'Світло є');
+  const plain = { on: 'світло є', off: 'світла немає', maybe: 'можливе відключення' };
+  const planKey = planOff ? 'off' : planOn ? 'on' : plan === SLOT.maybe ? 'maybe' : null;
+  const planText = planKey ? (agree ? 'Збігається з графіком ДТЕК.' : `За графіком ДТЕК зараз ${plain[planKey]}.`) : '';
+  return `<div class="status real ${rs.status}${agree ? '' : ' differs'}" style="--sc:${SLOT[rs.status].color}"><span class="dot"></span><div>
+    <div class="who">Насправді зараз, за ${rs.src === 'tg' ? 'Telegram' : 'повідомленнями мешканців'}</div>
+    <div class="status-main">${main}</div>
+    <div class="status-sub">${rs.url ? `<a href="${escapeHtml(rs.url)}" target="_blank" rel="noopener">${rs.sub}</a>` : rs.sub}, ${ago(rs.at)}. ${planText}</div></div></div>`;
 }
 
 /* ---------- loading ---------- */

@@ -16,6 +16,7 @@ import { kickWorkflows } from './kick.js';
 
 const WINDOW_MIN = 120; // reports shown on the map
 const KEEP_MIN = 180; // reports deleted after this
+const RECENT_MIN = 45; // the site trusts only these for "power now" (field r)
 const MAX_ACTIVE = 3; // addresses one device can have marks on at once (within WINDOW_MIN)
 // Mobile networks put many people behind one IP, so the IP limit is looser: it only stops a script
 // that clears its device id.
@@ -170,8 +171,9 @@ export class Reports extends DurableObject {
     const byGroup = {};
     for (const r of rows) {
       const k = `${r.street}|${r.house}`;
-      const a = byAddr.get(k) || { s: r.street, h: r.house, g: r.groups.split(',').filter(Boolean), on: 0, off: 0 };
+      const a = byAddr.get(k) || { s: r.street, h: r.house, g: r.groups.split(',').filter(Boolean), on: 0, off: 0, r: { on: 0, off: 0 } };
       a[r.status] += 1;
+      if (r.ts > now - RECENT_MIN * 60000) a.r[r.status] += 1;
       a.last = new Date(r.ts).toISOString();
       a.lastStatus = r.status;
       byAddr.set(k, a);
@@ -182,7 +184,7 @@ export class Reports extends DurableObject {
         x.lastStatus = r.status;
       }
     }
-    this.cache = { updated: new Date(now).toISOString(), windowMin: WINDOW_MIN, addresses: [...byAddr.values()], groups: byGroup };
+    this.cache = { updated: new Date(now).toISOString(), windowMin: WINDOW_MIN, recentMin: RECENT_MIN, addresses: [...byAddr.values()], groups: byGroup };
     this.cacheAt = now;
     return this.cache;
   }
