@@ -24,7 +24,7 @@ a { color: var(--accent); }
 h1, h2, h3 { margin: 0; }
 
 /* ---------- layout: desktop sidebar ---------- */
-#map { position: fixed; top: 0; bottom: 0; left: var(--side); right: 0; background: #eceae4; }
+#map { position: fixed; top: 0; bottom: 0; left: var(--side); right: 0; background: #f2f3f0; }
 #top {
   position: fixed; top: 0; left: 0; width: var(--side); z-index: 1001;
   padding: 14px 16px 12px; background: var(--card); border-right: 1px solid var(--line);
@@ -165,9 +165,10 @@ h1, h2, h3 { margin: 0; }
 #legend .srow i { width: 14px; height: 14px; border-radius: 4px; background: var(--sc); }
 .shapes { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
 .shape { display: inline-block; width: 16px; height: 11px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; }
-.shape.solid { background: #ffd966; border: 1px solid #555; }
-.shape.dashed { background: #ffd966; border: 1px dashed #555; }
-.shape.line { height: 0; border-top: 4px dashed #f0a830; border-radius: 0; vertical-align: 3px; }
+.shape.solid { background: #ead584; border: 1px solid #a3955c; }
+.shape.dashed { background: #ead584; border: 1px dashed #a3955c; opacity: .8; }
+.shape.line { height: 4px; background: #f2b98a; border-radius: 2px; vertical-align: 2px; }
+.muted-tiles { filter: grayscale(1) brightness(1.08) contrast(.85); }
 
 #about { background: var(--card); border-radius: var(--radius); padding: 12px 14px; font-size: 13px; color: #48484a; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }
 #about summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--ink); }
