@@ -22,7 +22,7 @@ test('end of a Kyiv day in UTC, winter and summer', () => {
   assert.equal(kyivDayEnd('2026-07-01'), '2026-07-01T20:59:59.000Z');
 });
 
-test('totals skip days without data', () => {
+test('totals skip days without data or without a schedule', () => {
   const h = { days: { '2026-12-12': { g: { '1.1': [6, 1] } }, '2026-12-13': { missing: true }, '2026-12-14': { g: {}, none: true } } };
-  assert.deepEqual(totals(h, '1.1', ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14']), { days: 2, off: 6, maybe: 1 });
+  assert.deepEqual(totals(h, '1.1', ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14']), { days: 1, off: 6, maybe: 1 });
 });
