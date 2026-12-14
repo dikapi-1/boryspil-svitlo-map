@@ -185,6 +185,38 @@ h1, h2, h3 { margin: 0; }
   padding: 10px 16px; border-radius: 10px; font-size: 14px; max-width: calc(100% - 32px); box-shadow: var(--shadow);
 }
 
+/* ---------- live data ---------- */
+.status.outage { margin-bottom: 8px; }
+.status.emergency { background: #f6e6f3; }
+.status.plan { opacity: .75; padding: 8px 12px; }
+.status.plan .status-main { font-size: 15px; }
+.live-note { font-size: 13px; border-radius: 8px; padding: 6px 10px; margin-top: 8px; background: #f2f2f5; color: #3a3a3c; }
+.live-note.change { background: #eef3fd; }
+.live-note.check { background: #fff8e6; color: #6b4b00; }
+.live-note.post.emergency { background: #f6e6f3; }
+.live-note .meta { color: var(--muted); }
+#news { background: var(--card); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); font-size: 13.5px; }
+#news .emerg { background: #f6e6f3; border-radius: 10px; padding: 10px 12px; }
+#news .emerg b { color: #5c1450; }
+#news ul { margin: 6px 0 0; padding-left: 18px; }
+#news li { margin: 2px 0; }
+#news li button { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; }
+#news li span { color: var(--muted); }
+#news .changes, #news .posts { margin-top: 12px; }
+#news .post { border-top: 1px solid var(--line); padding: 8px 0; }
+#news .post:first-of-type { border-top: 0; }
+#news .post .meta { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+#news .post .tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: #ececf0; color: #3a3a3c; margin-right: 6px; }
+#news .post.emergency .tag { background: #7a1f6b; color: #fff; }
+#news .post.change .tag { background: #dce7fb; color: #0a3f86; }
+#news .post .text { white-space: pre-line; color: #2c2c2e; }
+#news .post a { font-size: 12.5px; }
+#news .photo-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+#news details summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 4px; }
+#sources { margin-top: 8px; }
+#sources ul { margin: 4px 0 0; padding-left: 4px; list-style: none; }
+#sources li.err { color: #a33; }
+
 /* ---------- phones: full-screen map, floating search, bottom sheet ---------- */
 @media (max-width: 760px) {
   #map { left: 0; }

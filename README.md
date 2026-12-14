@@ -13,6 +13,26 @@
 | Погодинний графік черг | [outage-data-ua](https://github.com/Baskerville42/outage-data-ua) (`kyiv-region.json`), запасний варіант `site/data/schedule.json` | сайт читає при відкритті й кожні 15 хв |
 | Контури будинків і адреси | © [OpenStreetMap](https://www.openstreetmap.org/copyright) через Overpass API | раз на добу |
 | Додаткові адреси (~700 об'єктів з назвою «вул. X, N») | [Wikimapia](https://wikimapia.org), CC BY-SA, API з безкоштовним ключем у секреті `WIKIMAPIA_KEY` | раз на добу |
+| Оперативні дані: графік (новіший з сайту ДТЕК і outage-data-ua), відключення за кожною адресою зараз (аварійні теж), дописи Telegram, зміни графіка | див. нижче | кожні ~30 хв |
+
+## Оперативні дані
+
+`collector/collect-live.mjs` (workflow `live.yml`) кожні ~30 хвилин збирає:
+
+1. **Графік ДТЕК** з двох місць: зі сторінки ДТЕК КРЕМ і з дзеркала outage-data-ua. Береться той, що ДТЕК оновив пізніше.
+   Новий графік порівнюється з попереднім, і зміни по чергах показуються на сайті.
+2. **Відключення за адресами.** Форма «Перевірка за адресою» на сайті ДТЕК для кожного будинку повертає й поточне
+   відключення: причину («Аварійні ремонтні роботи», «Стабілізаційне відключення…»), початок і орієнтовний кінець.
+   Збирач проходить усі ~490 вулиць міста. На сайті такі будинки видно в режимі «Світло зараз», а в картці адреси є
+   окремий блок про аварійне відключення.
+3. **Telegram** через публічний вебперегляд `t.me/s/<канал>` (без акаунта і ключів): ElectroNews Бориспіль,
+   BoryspilNews, ДТЕК, Укренерго, Київська ОВА; список і фільтри у `collector/sources.mjs`.
+   Щоденний «Прогноз на …» ElectroNews розбирається по чергах і звіряється з графіком ДТЕК; розбіжності показуються в картці.
+   Коментарі мешканців у групах обговорення так не видно: для них потрібен Telegram API з акаунтом.
+
+Результат (`live.json`) примусово записується єдиним файлом у гілку `live-data`, тож main не засмічується комітами,
+а сайт читає його з `raw.githubusercontent.com` (кеш ~5 хв). Якщо джерело недоступне, решта даних все одно публікується,
+а в «Про дані» видно, яке джерело не відповіло.
 
 Сайт ДТЕК захищений від ботів, тому збирач відкриває сторінку в headless Chromium (Playwright)
 і робить ті самі запити, що й форма на сайті: `POST /ua/ajax` з `method=getHomeNum`.
@@ -49,11 +69,15 @@
 
 ```
 collector/collect-groups.mjs   черги з сайту ДТЕК -> site/data/groups.json (+ schedule.json)
+collector/collect-live.mjs     оперативні дані -> live.json (гілка live-data)
+collector/sources.mjs          Telegram-канали та інші джерела оперативних даних
+lib/dtek.mjs, lib/telegram.mjs, lib/live.mjs   запити до ДТЕК, розбір Telegram, об'єднання даних
 collector/fetch-osm.mjs        будівлі, адреси, вулиці з OSM -> data/osm.json
 collector/build-map.mjs        зіставлення -> site/data/map.geojson, site/data/meta.json
 lib/normalize.mjs, lib/match.mjs   нормалізація назв вулиць і номерів, зіставлення
 site/                          статичний сайт (Leaflet), публікується на GitHub Pages
 .github/workflows/collect.yml  щоденний збір даних + публікація
+.github/workflows/live.yml     оперативні дані кожні ~30 хв
 .github/workflows/pages.yml    публікація сайту
 ```
 
@@ -65,6 +89,7 @@ npx playwright install chromium
 npm run osm       # раз на добу
 npm run collect   # ~12 хв; --limit 5 для швидкої перевірки
 npm run build
+npm run live      # оперативні дані в live/live.json; --no-dtek без сайту ДТЕК
 npx serve site    # або будь-який статичний сервер
 npm test
 ```

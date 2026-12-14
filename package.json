@@ -8,7 +8,8 @@
     "collect": "node collector/collect-groups.mjs",
     "wikimapia": "node collector/fetch-wikimapia.mjs",
     "build": "node collector/build-map.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "live": "node collector/collect-live.mjs"
   },
   "dependencies": {
     "playwright": "1.49.1"

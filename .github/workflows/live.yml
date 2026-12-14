@@ -1,0 +1,68 @@
+name: Live data
+
+# Every ~30 minutes: DTEK schedule (newest of two copies), outages at each address from the DTEK
+# website, posts from public Telegram channels, schedule changes. The result (live.json) is
+# force-pushed as the only file of the `live-data` branch, so main does not fill up with commits
+# and the site does not need to be redeployed: the site reads it from raw.githubusercontent.com.
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'collector/collect-live.mjs'
+      - 'collector/sources.mjs'
+      - 'lib/**'
+      - '.github/workflows/live.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Previous live data
+        run: git fetch --depth=1 origin live-data && git show FETCH_HEAD:live.json > /tmp/prev.json || echo "No previous live data"
+
+      - name: Collect
+        # In a pull request only a few streets are checked, and nothing is published.
+        run: node collector/collect-live.mjs --out out --prev /tmp/prev.json ${{ github.event_name == 'pull_request' && '--limit 15' || '' }}
+
+      - name: Show result (pull request)
+        if: github.event_name == 'pull_request'
+        run: |
+          node -e '
+            const j = require("./out/live.json");
+            console.log("schedule:", j.schedule?.from, j.schedule?.fact?.update);
+            console.log("outage items:", j.outages?.items.length, "reasons:", j.outages?.reasons);
+            console.log("posts:", j.posts.length, j.posts.slice(0, 5).map((p) => `${p.source} ${p.kind}: ${p.text.slice(0, 80)}`));
+            console.log("checks:", JSON.stringify(j.checks));
+          '
+
+      - name: Publish to the live-data branch
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q -b live-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add live.json
+          git commit -qm "Оперативні дані $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M')"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" live-data
