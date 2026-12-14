@@ -44,6 +44,12 @@ jobs:
         if: github.event_name == 'schedule' && hashFiles('data/osm.json') != ''
         run: npm run osm || echo "OSM refresh failed, keeping old file"
 
+      - name: Refresh Wikimapia addresses (keeps the old file on failure)
+        if: github.event_name == 'schedule' || github.event.inputs.refresh_osm == 'true' || hashFiles('data/wikimapia.json') == ''
+        env:
+          WIKIMAPIA_KEY: ${{ secrets.WIKIMAPIA_KEY }}
+        run: npm run wikimapia || echo "Wikimapia refresh failed, keeping old file"
+
       - name: Build map layer
         if: hashFiles('data/osm.json') != ''
         run: npm run build
