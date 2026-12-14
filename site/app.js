@@ -197,11 +197,57 @@ function setMode(mode) {
 document.getElementById('mode-groups').onclick = () => setMode('groups');
 document.getElementById('mode-now').onclick = () => setMode('now');
 
+/* ---------- Visicom geocoding (search only, kept in memory) ---------- */
+
+const VISICOM_KEY = (window.SVITLO_CONFIG || {}).VISICOM_KEY || '';
+const geoCache = new Map();
+if (VISICOM_KEY) document.getElementById('visicom-credit').hidden = false;
+
+async function geocode(street, house) {
+  if (!VISICOM_KEY) return null;
+  const text = `Бориспіль, ${street}, ${house}`;
+  if (geoCache.has(text)) return geoCache.get(text);
+  let result = null;
+  try {
+    const url = 'https://api.visicom.ua/data-api/5.0/uk/geocode.json?categories=adr_address&country=ua&limit=5'
+      + `&near=30.955,50.352&radius=15000&text=${encodeURIComponent(text)}&key=${encodeURIComponent(VISICOM_KEY)}`;
+    const j = await (await fetch(url)).json();
+    const feats = Array.isArray(j.features) ? j.features : (j.type === 'Feature' ? [j] : []);
+    const wantHouse = norm(house);
+    for (const f of feats) {
+      const props = Object.values(f.properties || {}).filter((v) => typeof v === 'string').join(' ');
+      const c = f.geo_centroid?.coordinates || (f.geometry?.type === 'Point' ? f.geometry.coordinates : null);
+      if (!c || !/Борисп/i.test(props)) continue;
+      if (f.properties?.name && norm(f.properties.name) !== wantHouse) continue;
+      result = L.latLng(c[1], c[0]);
+      break;
+    }
+  } catch (e) { /* network or key problem: fall back to the map's own data */ }
+  geoCache.set(text, result);
+  return result;
+}
+
+/** The map feature (building) that contains a point, if any. */
+function buildingAt(ll) {
+  let hit = null;
+  state.layer.eachLayer((l) => {
+    if (hit || l.feature.geometry.type !== 'Polygon') return;
+    const ring = l.feature.geometry.coordinates[0];
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > ll.lat) !== (yj > ll.lat) && ll.lng < ((xj - xi) * (ll.lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    if (inside) hit = l;
+  });
+  return hit;
+}
+
 /* ---------- search ---------- */
 
 function norm(s) { return String(s || '').toLowerCase().replace(/[\s\-"'.]/g, '').replace(/a/g, 'а'); }
 
-document.getElementById('search').addEventListener('submit', (e) => {
+document.getElementById('search').addEventListener('submit', async (e) => {
   e.preventDefault();
   const street = document.getElementById('street').value.trim();
   const house = document.getElementById('house').value.trim();
@@ -234,10 +280,21 @@ document.getElementById('search').addEventListener('submit', (e) => {
     });
   }
   if (state.marker) { map.removeLayer(state.marker); state.marker = null; }
-  if (found) {
+  const exact = found && found.feature.properties.q === 'exact';
+  const geo = exact ? null : await geocode(sKey, hKey);
+  if (geo) {
+    map.setView(geo, 18);
+    state.marker = L.marker(geo).addTo(map);
+    const b = buildingAt(geo);
+    const note = b && b !== found
+      ? 'Точне місце за даними Visicom. На карті цей будинок поки має іншу або приблизну адресу.'
+      : 'Точне місце за даними Visicom.';
+    res.innerHTML += `<div class="approx" style="margin-top:6px">${note}</div>`;
+  } else if (found) {
     const ll = found.getBounds ? found.getBounds().getCenter() : found.getLatLng();
     map.setView(ll, 18);
     state.marker = L.marker(ll).addTo(map);
+    if (!exact) res.innerHTML += '<div class="approx" style="margin-top:6px">Розташування приблизне.</div>';
   } else if (onStreet) {
     map.fitBounds(onStreet.getBounds(), { maxZoom: 17 });
     res.innerHTML += '<div class="approx" style="margin-top:6px">Точного місця будинку на карті немає, підсвічено вулицю.</div>';
