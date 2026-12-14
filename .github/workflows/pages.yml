@@ -36,6 +36,12 @@ jobs:
           else
             echo "No VISICOM_KEY secret, address search uses map data only"
           fi
+      - name: Version the site's own scripts and styles
+        # Pages lets browsers cache files for 10 minutes; a new ?v= makes a fresh index.html load fresh files.
+        run: |
+          v="${GITHUB_SHA::8}"
+          sed -i -E "s#(href|src)=\"(style\.css|config\.js|app\.js)\"#\1=\"\2?v=$v\"#g" site/index.html
+          grep -E 'style.css|config.js|app.js' site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
