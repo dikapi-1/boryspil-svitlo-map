@@ -365,3 +365,9 @@ details.stats summary span { font-weight: 400; color: var(--muted); font-size: 1
 [data-theme=dark] .maplibregl-ctrl-attrib-button { filter: invert(1); }
 [data-theme=dark] .stat .bar { background: #2a2d35; }
 [data-theme=dark] .stat .bar.nodata { background: repeating-linear-gradient(135deg, #2a2d35 0 4px, #23262e 4px 8px); }
+
+/* ---------- real status (residents / Telegram) ---------- */
+.status.real { margin-bottom: 8px; border: 2px solid var(--sc); }
+.status.real.on { background: #e9f6ec; }
+.status.real.off { background: #fdecec; }
+.status.real .status-sub a { color: inherit; }
