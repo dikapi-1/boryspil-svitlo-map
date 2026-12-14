@@ -14,143 +14,394 @@ const GROUP_COLORS = {
   '5.1': '#1565c0', '5.2': '#90caf9',
   '6.1': '#6a1b9a', '6.2': '#ce93d8',
 };
-// Hour states used by DTEK.
-const STATE = {
-  yes: { label: 'Світло є', color: '#2e9e4f', rank: 0 },
-  maybe: { label: 'Можливе відключення', color: '#d8c04a', rank: 1 },
-  mfirst: { label: 'Можливо немає перші 30 хв', color: '#d8c04a', rank: 1 },
-  msecond: { label: 'Можливо немає другі 30 хв', color: '#d8c04a', rank: 1 },
-  first: { label: 'Немає перші 30 хв', color: '#f08a24', rank: 2 },
-  second: { label: 'Немає другі 30 хв', color: '#f08a24', rank: 2 },
-  no: { label: 'Світла немає', color: '#d64545', rank: 3 },
+// Half-hour slot states. DTEK gives one value per hour; first/second mean only that half is off.
+const SLOT = {
+  on: { label: 'Світло є', color: '#2e9e4f', bar: '#bfe3c8', rank: 0 },
+  maybe: { label: 'Можливе відключення', color: '#e8b400', bar: '#f2cf5b', rank: 1 },
+  off: { label: 'Світла немає', color: '#d64545', bar: '#d64545', rank: 2 },
 };
-const NO_DATA = { label: 'Немає графіка', color: '#9e9e9e', rank: -1 };
+const NO_DATA = { label: 'Немає графіка', color: '#9e9e9e', bar: '#d8d8dc', rank: -1 };
+const HOUR_TO_SLOTS = {
+  yes: ['on', 'on'], no: ['off', 'off'], first: ['off', 'on'], second: ['on', 'off'],
+  maybe: ['maybe', 'maybe'], mfirst: ['maybe', 'on'], msecond: ['on', 'maybe'],
+};
+const MY_KEY = 'svitlo.my';
+const MOBILE = window.matchMedia('(max-width: 760px)');
 
-const state = { mode: 'groups', hidden: new Set(), schedule: null, groupsData: null, layer: null, marker: null };
+const state = {
+  mode: 'groups', solo: null, schedule: null, groupsData: null, meta: null, layer: null,
+  sel: null, selMarker: null, meMarker: null, my: loadMy(),
+};
 
-const map = L.map('map', { preferCanvas: true }).setView([50.352, 30.955], 14);
+const map = L.map('map', { preferCanvas: true, zoomControl: false }).setView([50.352, 30.955], 14);
+L.control.zoom({ position: 'topright' }).addTo(map);
 L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
   maxZoom: 19,
   subdomains: 'abcd',
   attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, © <a href="https://carto.com/attributions">CARTO</a>',
 }).addTo(map);
 
+const $ = (id) => document.getElementById(id);
+
 /* ---------- time & schedule ---------- */
 
-function kyivNow() {
+function kyivParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', weekday: 'short', hourCycle: 'h23',
-  }).formatToParts(new Date());
+    timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23',
+  }).formatToParts(date);
   const p = Object.fromEntries(parts.map((x) => [x.type, x.value]));
   const wd = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday];
-  return { hour: Number(p.hour), weekday: wd, date: `${p.year}-${p.month}-${p.day}` };
+  return { hour: Number(p.hour), minute: Number(p.minute), weekday: wd, date: `${p.year}-${p.month}-${p.day}` };
+}
+const kyivNow = () => kyivParts();
+const nowSlot = () => { const n = kyivNow(); return n.hour * 2 + (n.minute >= 30 ? 1 : 0); };
+const nowMinutes = () => { const n = kyivNow(); return n.hour * 60 + n.minute; };
+
+/** Kyiv calendar date (YYYY-MM-DD) that is `offset` days from today. */
+function kyivDate(offset) {
+  return kyivParts(new Date(Date.now() + offset * 86400000)).date;
 }
 
-// Kyiv midnight of the current day as a unix timestamp string, matching DTEK fact.data keys.
-function todayKey(fact) {
-  const now = kyivNow();
-  const keys = Object.keys(fact?.data || {});
-  return keys.find((k) => {
-    const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' }).format(new Date(Number(k) * 1000));
-    return d === now.date;
-  });
+function factKeyFor(date) {
+  const keys = Object.keys(state.schedule?.fact?.data || {});
+  return keys.find((k) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' }).format(new Date(Number(k) * 1000)) === date);
 }
 
-/** 24 hour states for a group today: fact (actual) if present, otherwise the weekly preset. */
-function dayStates(group) {
+/** 48 half-hour slots for a group on today (0) or tomorrow (1): the actual schedule if published, else the weekly preset. */
+function daySlots(group, offset = 0) {
   const s = state.schedule;
   if (!s) return null;
   const gk = `GPV${group}`;
-  const tk = todayKey(s.fact);
-  const src = tk && s.fact.data[tk]?.[gk] ? { hours: s.fact.data[tk][gk], kind: 'fact' } : null;
-  if (src) return src;
-  const preset = s.preset?.data?.[gk]?.[String(kyivNow().weekday)];
-  return preset ? { hours: preset, kind: 'preset' } : null;
+  const fk = factKeyFor(kyivDate(offset));
+  let hours = fk && s.fact.data[fk]?.[gk];
+  let kind = 'fact';
+  if (!hours) {
+    const wd = ((kyivNow().weekday - 1 + offset) % 7) + 1;
+    hours = s.preset?.data?.[gk]?.[String(wd)];
+    kind = 'preset';
+  }
+  if (!hours) return null;
+  const slots = [];
+  for (let h = 1; h <= 24; h++) slots.push(...(HOUR_TO_SLOTS[hours[String(h)]] || [null, null]));
+  return { slots, kind };
 }
 
-function nowState(groups) {
-  const h = kyivNow().hour + 1; // DTEK hours are 1..24
+function slotState(group) {
+  const d = daySlots(group, 0);
+  const v = d?.slots[nowSlot()];
+  return v ? SLOT[v] : NO_DATA;
+}
+
+function worstNow(groups) {
   let worst = NO_DATA;
-  for (const g of groups) {
-    const d = dayStates(g);
-    const st = d && STATE[d.hours[String(h)]];
-    if (st && st.rank > worst.rank) worst = st;
-  }
+  for (const g of groups) { const st = slotState(g); if (st.rank > worst.rank) worst = st; }
   return worst;
 }
 
-/* ---------- styling ---------- */
+const hhmm = (slot) => `${String(Math.floor(slot / 2) % 24).padStart(2, '0')}:${slot % 2 ? '30' : '00'}`;
+
+function inText(mins) {
+  if (mins < 1) return 'менше ніж за хвилину';
+  const h = Math.floor(mins / 60), m = mins % 60;
+  if (!h) return `через ${m} хв`;
+  return `через ${h} год${m ? ` ${m} хв` : ''}`;
+}
+
+/** Current status of a group and when it next changes, looking through today and tomorrow. */
+function groupStatus(group) {
+  const today = daySlots(group, 0);
+  if (!today) return { st: NO_DATA, key: 'none', main: 'Графіка немає', sub: 'Для цієї черги ДТЕК не публікує графік.' };
+  const tomorrow = daySlots(group, 1);
+  const all = today.slots.concat(tomorrow ? tomorrow.slots : []);
+  const i = nowSlot();
+  const cur = all[i];
+  if (!cur) return { st: NO_DATA, key: 'none', main: 'Немає даних на цю годину', sub: '' };
+  let j = i + 1;
+  while (j < all.length && all[j] === cur) j++;
+  const horizon = tomorrow ? 'до кінця завтра' : 'до кінця дня';
+  const when = (slot) => {
+    const day = slot >= 48 ? (slot === 48 ? '' : 'завтра ') : '';
+    const t = slot === 48 ? 'опівночі' : `${day}о ${hhmm(slot)}`;
+    return `<b>${t}</b>, ${inText(slot * 30 - nowMinutes())}`;
+  };
+  const next = j < all.length ? all[j] : null;
+  let sub;
+  if (cur === 'off') {
+    sub = next ? `Увімкнуть ${when(j)}` : `Відключення триває ${horizon}`;
+    if (next === 'maybe') sub = `Відключення до ${when(j)}, далі можливе`;
+  } else if (cur === 'maybe') {
+    sub = next ? `Можливе відключення до ${when(j)}` : `Можливе відключення ${horizon}`;
+  } else {
+    sub = next === 'off' ? `Вимкнуть ${when(j)}`
+      : next === 'maybe' ? `Можливе відключення ${when(j)}`
+        : `Відключень за графіком ${horizon} немає`;
+  }
+  const main = cur === 'off' ? 'Світла немає за графіком' : SLOT[cur].label;
+  return { st: SLOT[cur], key: cur, main, sub, preset: today.kind === 'preset' };
+}
+
+/** "08:00–12:00, 18:30–20:00" for the off (or maybe) periods of a day. */
+function periods(slots, want) {
+  const out = [];
+  for (let i = 0; i < 48; i++) {
+    if (slots[i] !== want || slots[i - 1] === want) continue;
+    let j = i; while (j < 48 && slots[j] === want) j++;
+    out.push(`${hhmm(i)}–${j === 48 ? '24:00' : hhmm(j)}`);
+  }
+  return out;
+}
+
+/* ---------- map styling ---------- */
 
 function featureColor(f) {
   const g = f.properties.g;
-  if (state.mode === 'now') return nowState(g).color;
+  if (state.mode === 'now') return worstNow(g).color;
   return GROUP_COLORS[g[0]] || '#9e9e9e';
 }
 
 function isVisible(f) {
-  return f.properties.g.some((g) => !state.hidden.has(g));
+  return !state.solo || f.properties.g.includes(state.solo);
 }
 
 function styleFor(f) {
   const vis = isVisible(f);
   if (f.properties.q === 'street') {
-    return { color: featureColor(f), weight: 6, opacity: vis ? 0.75 : 0.08, dashArray: '8 6', lineCap: 'butt' };
+    return { color: featureColor(f), weight: 5, opacity: vis ? 0.7 : 0.06, dashArray: '7 6', lineCap: 'butt' };
   }
   const approx = f.properties.q !== 'exact';
   return {
-    color: approx ? '#555' : '#333',
-    weight: approx ? 1 : 0.5,
+    radius: 5,
+    color: approx ? '#666' : '#333',
+    weight: approx ? 1 : 0.6,
     dashArray: approx ? '3 2' : null,
     fillColor: featureColor(f),
-    fillOpacity: vis ? 0.85 : 0.06,
-    opacity: vis ? 0.8 : 0.1,
+    fillOpacity: vis ? 0.85 : 0.05,
+    opacity: vis ? 0.8 : 0.08,
   };
 }
 
 function restyle() {
   if (!state.layer) return;
-  state.layer.eachLayer((l) => {
-    if (l.setStyle) l.setStyle(styleFor(l.feature));
-  });
+  state.layer.eachLayer((l) => { if (l.setStyle) l.setStyle(styleFor(l.feature)); });
   renderLegend();
 }
 
-/* ---------- UI pieces ---------- */
+/* ---------- small helpers ---------- */
 
-function hoursBar(group) {
-  const d = dayStates(group);
-  if (!d) return '<div class="approx">Графіка для цієї черги немає</div>';
-  const now = kyivNow().hour + 1;
-  let cells = '';
-  for (let h = 1; h <= 24; h++) {
-    const st = STATE[d.hours[String(h)]] || NO_DATA;
-    cells += `<span class="${h === now ? 'now' : ''}" style="background:${st.color}" title="${String(h - 1).padStart(2, '0')}:00 ${st.label}"></span>`;
-  }
-  return `<div class="hours">${cells}</div><div class="hours-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>`
-    + (d.kind === 'preset' ? '<div class="approx">Тижневий шаблон (фактичного графіка на сьогодні ще немає)</div>' : '');
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function norm(s) { return String(s || '').toLowerCase().replace(/[\s\-"'.]/g, '').replace(/a/g, 'а'); }
+const streetBare = (s) => s.replace(/^(вул|пров|просп|бульв|пл|туп|проїзд|мкр|в'їзд|шосе|узвіз|майдан)\.?\s+/i, '');
+function houseCmp(a, b) {
+  const na = parseInt(a, 10), nb = parseInt(b, 10);
+  if (Number.isNaN(na) !== Number.isNaN(nb)) return Number.isNaN(na) ? 1 : -1;
+  if (na !== nb) return na - nb;
+  return a.localeCompare(b, 'uk');
+}
+const groupsOf = (street, house) => String(state.groupsData?.streets?.[street]?.[house] || '').split(',').filter(Boolean);
+
+function toast(text) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3500);
 }
 
-function describe(addr, groups, q, center, src) {
-  const ns = nowState(groups);
-  const list = String(addr).split('; ');
-  const shown = list.length > 4 ? `${list.slice(0, 4).join('; ')} та ще ${list.length - 4}` : addr;
-  let html = `<div class="popup-addr">${escapeHtml(shown)}</div>`;
-  html += `<div>Черга: <b>${groups.join(', ')}</b></div>`;
-  html += `<div>Зараз за графіком: <b style="color:${ns.color}">${ns.label}</b></div>`;
-  for (const g of groups) html += `<div style="margin-top:6px">Черга ${g} сьогодні:</div>${hoursBar(g)}`;
-  if (q && q !== 'exact') html += '<div class="approx" style="margin-top:6px">Розташування на карті приблизне.</div>';
-  if (src === 'wm') html += '<div class="approx" style="margin-top:6px">Адресу будинку взято з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (CC BY-SA).</div>';
-  if (center) html += osmHelp(center, q !== 'exact');
+function loadMy() {
+  try { return JSON.parse(localStorage.getItem(MY_KEY)) || null; } catch (e) { return null; }
+}
+function saveMy(v) {
+  state.my = v;
+  try { v ? localStorage.setItem(MY_KEY, JSON.stringify(v)) : localStorage.removeItem(MY_KEY); } catch (e) { /* private mode */ }
+}
+const sameAs = (a, b) => a && b && a.kind === b.kind && a.street === b.street && a.house === b.house && a.group === b.group;
+
+/* ---------- cards ---------- */
+
+function badges(groups) {
+  return `<div class="badges">${groups.map((g) => `<span class="badge" style="--gc:${GROUP_COLORS[g] || '#999'}"><i></i>Черга ${g}</span>`).join('')}</div>`;
+}
+
+function statusBlocks(groups) {
+  return groups.map((g) => {
+    const s = groupStatus(g);
+    return `<div class="status ${s.key}" style="--sc:${s.st.color}"><span class="dot"></span><div>
+      ${groups.length > 1 ? `<div class="who">Черга ${g}</div>` : ''}
+      <div class="status-main">${s.main}</div><div class="status-sub">${s.sub}${s.preset ? ' (за тижневим шаблоном)' : ''}</div></div></div>`;
+  }).join('');
+}
+
+function timeline(group, offset) {
+  const d = daySlots(group, offset);
+  if (!d) return '';
+  const cur = offset === 0 ? nowSlot() : -1;
+  const cells = d.slots.map((v, i) => {
+    const st = v ? SLOT[v] : NO_DATA;
+    return `<span class="${i < cur ? 'past' : ''}" style="--c:${st.bar}" title="${hhmm(i)} ${st.label}"></span>`;
+  }).join('');
+  const nowLine = offset === 0 ? `<i class="now-line" style="--x:${(nowMinutes() / 1440) * 100}%"></i>` : '';
+  const off = periods(d.slots, 'off'), maybe = periods(d.slots, 'maybe');
+  const label = offset === 0 ? 'Сьогодні' : 'Завтра';
+  const kind = d.kind === 'preset' ? 'орієнтовно: графіка ще немає, тижневий шаблон' : 'графік ДТЕК';
+  let text = off.length ? `Без світла: ${off.join(', ')}` : (maybe.length ? '' : 'Відключень немає');
+  if (maybe.length) text += `${text ? '. ' : ''}Можливі: ${maybe.join(', ')}`;
+  return `<div class="day"><div class="day-title"><b>${label}</b><span>${kind}</span></div>
+    <div class="timeline">${cells}${nowLine}</div>
+    <div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+    <div class="periods">${text}</div></div>`;
+}
+
+function schedulePart(groups) {
+  if (!state.schedule) return '<div class="small">Графік ще завантажується…</div>';
+  let html = '';
+  for (const g of groups) {
+    if (groups.length > 1) html += `<div class="small"><b>Черга ${g}</b></div>`;
+    html += timeline(g, 0) + timeline(g, 1);
+  }
+  html += `<div class="key"><span><i style="background:${SLOT.on.bar}"></i>світло є</span><span><i style="background:${SLOT.off.bar}"></i>немає</span><span><i style="background:${SLOT.maybe.bar}"></i>можливо</span></div>`;
   return html;
 }
 
 /** Link to the OpenStreetMap editor at this spot: residents can add the building's address there. */
 function osmHelp(ll, ask) {
+  if (!ll) return '';
   const url = `https://www.openstreetmap.org/edit#map=19/${ll.lat.toFixed(6)}/${ll.lng.toFixed(6)}`;
   const text = ask
     ? 'Знаєте, де саме цей будинок? Додайте йому адресу в OpenStreetMap (з власних знань, не з інших карт), і за добу він стане на карті точно.'
     : 'Помилка в адресі? Виправте її в OpenStreetMap.';
-  return `<div class="osm-help"><a href="${url}" target="_blank" rel="noopener">${text}</a></div>`;
+  return `<div class="small"><a href="${url}" target="_blank" rel="noopener">${text}</a></div>`;
+}
+
+function placeCard(sel) {
+  const isMy = sameAs(sel, state.my);
+  const groups = sel.groups;
+  const title = sel.kind === 'group' ? `Черга ${sel.group}` : escapeHtml(sel.title);
+  const label = isMy ? '★ Моя адреса' : sel.kind === 'group' ? 'Черга' : 'Адреса';
+  const saveable = sel.kind === 'group' || (sel.kind === 'addr' && sel.street);
+  let actions = '';
+  if (saveable) {
+    actions += isMy
+      ? '<button type="button" class="btn" data-act="unsave">Прибрати з моїх</button>'
+      : `<button type="button" class="btn primary" data-act="save">☆ Зберегти як ${sel.kind === 'group' ? 'мою чергу' : 'мою адресу'}</button>`;
+  }
+  if (sel.kind === 'addr') actions += '<button type="button" class="btn" data-act="share">Поділитися</button>';
+  if (sel.kind === 'addr' && sel.ll) actions += '<button type="button" class="btn" data-act="zoom">На карті</button>';
+  const notes = (sel.notes || []).map((n) => `<div class="note">${n}</div>`).join('');
+  return `<article class="card place">
+    <div class="card-label">${label}${isMy ? '' : '<button type="button" class="close" data-act="close" aria-label="Закрити">×</button>'}</div>
+    <h3>${title}</h3>
+    ${sel.kind === 'group' ? '' : badges(groups)}
+    <div data-peek-end>${groups.length ? statusBlocks(groups) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
+    ${groups.length ? schedulePart(groups) : ''}
+    ${notes}
+    ${actions ? `<div class="actions">${actions}</div>` : ''}
+    ${sel.osm || ''}
+  </article>`;
+}
+
+function streetCard(sel) {
+  const f = sel.feature;
+  const rows = streetHouses(f).filter((x) => !x.house.startsWith(':')).sort((a, b) => houseCmp(a.house, b.house));
+  const chips = rows.map(({ house, groups }) => `<button type="button" data-house="${escapeHtml(house)}" style="--gc:${GROUP_COLORS[groups[0]] || '#999'}">${escapeHtml(house)}<small>${groups.join(', ')}</small></button>`).join('');
+  return `<article class="card street">
+    <div class="card-label">Вулиця<button type="button" class="close" data-act="close" aria-label="Закрити">×</button></div>
+    <h3>${escapeHtml(f.properties.a)}</h3>
+    ${badges(f.properties.g)}
+    <div data-peek-end class="small" style="margin-top:0">Точне місце цих будинків на карті невідоме, ділянку вулиці визначено ${f.properties.k === 'fit' ? 'за нумерацією сусідніх будинків' : 'приблизно'}. Оберіть будинок, щоб побачити графік:</div>
+    <div class="street-houses">${chips}</div>
+    ${osmHelp(f.__center, true)}
+  </article>`;
+}
+
+function myMini() {
+  const my = state.my;
+  const sel = selFromMy(my);
+  if (!sel) return '';
+  const st = sel.groups.length ? groupStatus(sel.groups[0]) : null;
+  return `<button type="button" class="card mini" data-act="open-my" style="--sc:${st ? st.st.color : '#999'}">
+    <span class="dot"></span><span class="txt"><div class="t1">★ ${escapeHtml(sel.kind === 'group' ? `Черга ${sel.group}` : sel.title)}</div>
+    <div class="t2">${st ? `${st.main}. ${st.sub.replace(/<[^>]+>/g, '')}` : ''}</div></span><span class="chev">›</span></button>`;
+}
+
+function emptyCard() {
+  return `<article class="card empty">
+    <h3 data-peek-end>Коли вимкнуть світло у вас?</h3>
+    <p>Знайдіть свою адресу в пошуку вгорі або торкніться будинку на карті. Збережіть її, і наступного разу сайт одразу покаже ваш графік.</p>
+    <p style="margin-bottom:6px">Знаєте свою чергу? Оберіть її:</p>
+    <div class="group-grid">${GROUPS.map((g) => `<button type="button" class="gchip" data-group="${g}" style="--gc:${GROUP_COLORS[g]}"><i></i>${g}</button>`).join('')}</div>
+  </article>`;
+}
+
+function selFromMy(my) {
+  if (!my) return null;
+  if (my.kind === 'group') return { kind: 'group', group: my.group, groups: [my.group] };
+  if (my.kind === 'addr') return { kind: 'addr', street: my.street, house: my.house, title: `${my.street}, ${my.house}`, groups: groupsOf(my.street, my.house) };
+  return null;
+}
+
+function renderCards() {
+  const el = $('cards');
+  if (!state.groupsData) return;
+  const sel = state.sel;
+  let html = '';
+  if (sel) {
+    html += sel.kind === 'street' ? streetCard(sel) : placeCard(sel);
+    if (state.my && !sameAs(sel, state.my)) html += myMini();
+  } else {
+    html += state.my ? myMini() : emptyCard();
+  }
+  el.innerHTML = html;
+  updatePeek();
+}
+
+$('cards').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act],[data-group],[data-house]');
+  if (!b) return;
+  const sel = state.sel;
+  if (b.dataset.group) { select({ kind: 'group', group: b.dataset.group, groups: [b.dataset.group] }); openSheet(); return; }
+  if (b.dataset.house) { selectAddress(sel.feature.properties.a, b.dataset.house, { pan: false }); return; }
+  switch (b.dataset.act) {
+    case 'close': select(null); break;
+    case 'save':
+      saveMy(sel.kind === 'group' ? { kind: 'group', group: sel.group } : { kind: 'addr', street: sel.street, house: sel.house });
+      toast('Збережено. Наступного разу сайт одразу покаже цей графік.');
+      renderCards(); break;
+    case 'unsave': saveMy(null); renderCards(); break;
+    case 'open-my': {
+      const my = state.my;
+      if (my.kind === 'addr') selectAddress(my.street, my.house); else select(selFromMy(my));
+      openSheet(); break;
+    }
+    case 'zoom': if (sel.ll) { map.setView(sel.ll, 18); if (MOBILE.matches) closeSheet(); } break;
+    case 'share': share(sel); break;
+    default:
+  }
+});
+
+async function share(sel) {
+  const url = `${location.origin}${location.pathname}#${encodeURIComponent(`${sel.street}|${sel.house}`)}`;
+  const text = `${sel.title}: черга ${sel.groups.join(', ')}`;
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Світло Бориспіль', text, url }); return; }
+    await navigator.clipboard.writeText(url);
+    toast('Посилання скопійовано');
+  } catch (e) { /* cancelled */ }
+}
+
+/* ---------- selection ---------- */
+
+function setSelMarker(ll) {
+  if (state.selMarker) { map.removeLayer(state.selMarker); state.selMarker = null; }
+  if (ll) state.selMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="sel-pin"></div>', iconSize: [26, 26], iconAnchor: [3, 30] }), keyboard: false, interactive: false }).addTo(map);
+}
+
+function select(sel) {
+  state.sel = sel;
+  if (!sel || sel.kind === 'group') setSelMarker(null);
+  if (sel?.kind === 'addr') history.replaceState(null, '', `#${encodeURIComponent(`${sel.street}|${sel.house}`)}`);
+  else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  renderCards();
 }
 
 function streetHouses(f) {
@@ -161,60 +412,143 @@ function streetHouses(f) {
   });
 }
 
-function describeStreet(f) {
-  const rows = streetHouses(f).map(({ house, groups }) => {
-    const ns = nowState(groups);
-    return `<tr><td>${escapeHtml(house)}</td><td><b>${groups.join(', ')}</b></td><td><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ns.color}" title="${ns.label}"></span></td></tr>`;
-  }).join('');
-  return `<div class="popup-addr">${escapeHtml(f.properties.a)}</div>
-    <div class="approx">Точне місце цих будинків невідоме, ділянку вулиці визначено за нумерацією ${f.properties.k === 'fit' ? 'сусідніх будинків' : 'від центру міста'} і вона приблизна. Черги за номерами будинків:</div>
-    <table class="houses">${rows}</table>
-    ${osmHelp(f.__center, true)}`;
+/** Find a DTEK address on the map: its building, or failing that the street segment it is on. */
+function findOnMap(street, house) {
+  let found = null, onStreet = null;
+  const addr = `${street} ${house}`, base = `${street} ${house.split('/')[0]}`;
+  state.layer.eachLayer((l) => {
+    const p = l.feature.properties;
+    if (p.q === 'street') {
+      if (!onStreet && p.a === street && streetHouses(l.feature).some((x) => x.house === house)) onStreet = l;
+      return;
+    }
+    if (found) return;
+    const list = p.a.split('; ');
+    if (list.includes(addr) || list.includes(base)) found = l;
+  });
+  return { found, onStreet };
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
-
-function renderLegend() {
-  const el = document.getElementById('legend');
-  const feats = state.layer ? state.layer.getLayers().map((l) => l.feature) : [];
-  if (state.mode === 'groups') {
-    const counts = Object.fromEntries(GROUPS.map((g) => [g, 0]));
-    for (const f of feats) for (const g of f.properties.g) if (g in counts) counts[g]++;
-    el.innerHTML = '<h2>Черги (натисніть, щоб сховати)</h2>' + GROUPS.map((g) => {
-      const ns = nowState([g]);
-      return `<div class="item ${state.hidden.has(g) ? 'off' : ''}" data-g="${g}">
-        <span class="sw" style="background:${GROUP_COLORS[g]}"></span>Черга ${g}
-        <span class="sw" title="${ns.label}" style="background:${ns.color};width:10px;height:10px;border-radius:50%"></span>
-        <span class="count">${counts[g]}</span></div>`;
-    }).join('');
-    el.querySelectorAll('.item').forEach((it) => it.addEventListener('click', () => {
-      const g = it.dataset.g;
-      state.hidden.has(g) ? state.hidden.delete(g) : state.hidden.add(g);
-      restyle();
-    }));
+async function selectAddress(street, house, { layer = null, pan = true } = {}) {
+  const groups = groupsOf(street, house);
+  const sel = { kind: 'addr', street, house, title: `${street}, ${house}`, groups, notes: [] };
+  const { found, onStreet } = layer ? { found: layer, onStreet: null } : findOnMap(street, house);
+  const exact = found && found.feature.properties.q === 'exact';
+  if (found) {
+    sel.ll = found.feature.__center;
+    if (!exact) sel.notes.push('Розташування будинку на карті приблизне.');
+    if (found.feature.properties.src === 'wm') sel.notes.push('Адресу будинку взято з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (CC BY-SA).');
+    sel.osm = osmHelp(sel.ll, !exact);
+  } else if (onStreet) {
+    sel.notes.push('Точного місця будинку на карті немає, показано ділянку вулиці.');
+    sel.osm = osmHelp(onStreet.feature.__center, true);
   } else {
-    const shown = ['yes', 'maybe', 'first', 'no'].map((k) => STATE[k]);
-    el.innerHTML = `<h2>Зараз (${String(kyivNow().hour).padStart(2, '0')}:00–${String(kyivNow().hour + 1).padStart(2, '0')}:00) за графіком</h2>`
-      + [...shown, NO_DATA].map((s) => `<div class="item"><span class="sw" style="background:${s.color}"></span>${s.label}</div>`).join('');
+    sel.notes.push('Цього будинку поки немає на карті.');
+  }
+  select(sel);
+  if (found) setSelMarker(sel.ll);
+  if (pan) {
+    if (found) map.setView(sel.ll, Math.max(map.getZoom(), 17));
+    else if (onStreet) map.fitBounds(onStreet.getBounds(), { maxZoom: 17 });
+  }
+  if (!exact && !layer) {
+    const geo = await geocode(street, house);
+    if (geo && state.sel === sel) {
+      sel.ll = geo;
+      sel.notes = sel.notes.filter((n) => !/приблизн|немає на карті|ділянку вулиці/.test(n));
+      const b = buildingAt(geo);
+      sel.notes.push(b && b !== found
+        ? 'Точне місце за даними Visicom. На карті цей будинок поки має іншу або приблизну адресу.'
+        : 'Точне місце за даними Visicom.');
+      setSelMarker(geo);
+      if (pan) map.setView(geo, 18);
+      renderCards();
+    }
   }
 }
 
+function selectFeature(layer) {
+  const f = layer.feature, p = f.properties;
+  if (p.q === 'street') {
+    select({ kind: 'street', feature: f });
+    setSelMarker(null);
+  } else {
+    const list = String(p.a).split('; ');
+    const split = list.length === 1 ? splitAddress(list[0]) : null;
+    if (split && groupsOf(split.street, split.house).length) {
+      selectAddress(split.street, split.house, { layer, pan: false });
+    } else {
+      const shown = list.length > 4 ? `${list.slice(0, 4).join('; ')} та ще ${list.length - 4}` : p.a;
+      const sel = { kind: 'building', title: shown, groups: p.g, notes: [], ll: f.__center };
+      if (p.q !== 'exact') sel.notes.push('Розташування будинку на карті приблизне.');
+      if (p.src === 'wm') sel.notes.push('Адресу будинку взято з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (CC BY-SA).');
+      sel.osm = osmHelp(f.__center, p.q !== 'exact');
+      select(sel);
+      setSelMarker(f.__center);
+    }
+  }
+  openSheet();
+}
+
+/** "вул. Франка 12" → { street: "вул. Франка", house: "12" } using the DTEK street list. */
+function splitAddress(a) {
+  const streets = state.groupsData?.streets || {};
+  let best = null;
+  for (const s of Object.keys(streets)) {
+    if (a.startsWith(`${s} `) && (!best || s.length > best.length)) best = s;
+  }
+  if (!best) return null;
+  const rest = a.slice(best.length + 1);
+  const house = Object.keys(streets[best]).find((h) => h === rest) || Object.keys(streets[best]).find((h) => norm(h) === norm(rest));
+  return house ? { street: best, house } : null;
+}
+
+/* ---------- legend ---------- */
+
+function renderLegend() {
+  const el = $('legend');
+  if (state.mode === 'groups') {
+    el.innerHTML = `<div class="lgrid">${GROUPS.map((g) => {
+      const ns = slotState(g);
+      const cls = state.solo ? (state.solo === g ? 'solo' : 'off') : '';
+      return `<div class="litem ${cls}" role="button" tabindex="0" data-g="${g}" style="--gc:${GROUP_COLORS[g]};--sc:${ns.color}" title="Черга ${g}: зараз ${ns.label.toLowerCase()}">
+        <span class="sw"></span>${g}<span class="now"></span></div>`;
+    }).join('')}</div>
+    <div class="lhint"><span>${state.solo ? `Показано лише чергу ${state.solo}` : 'Торкніться черги, щоб показати лише її. Крапка: чи є світло зараз.'}</span>
+    ${state.solo ? '<button type="button" data-all>Показати всі</button>' : ''}</div>`;
+  } else {
+    const n = kyivNow();
+    const from = hhmm(nowSlot()), to = hhmm(nowSlot() + 1);
+    el.innerHTML = [SLOT.on, SLOT.maybe, SLOT.off, NO_DATA].map((s) => `<div class="srow" style="--sc:${s.color}"><i></i>${s.label}</div>`).join('')
+      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}.</span></div>`;
+  }
+}
+
+$('legend').addEventListener('click', (e) => {
+  if (e.target.closest('[data-all]')) { state.solo = null; restyle(); return; }
+  const it = e.target.closest('.litem');
+  if (!it) return;
+  state.solo = state.solo === it.dataset.g ? null : it.dataset.g;
+  restyle();
+});
+$('legend').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.closest('.litem')) e.target.click(); });
+
 function setMode(mode) {
   state.mode = mode;
-  document.getElementById('mode-groups').classList.toggle('active', mode === 'groups');
-  document.getElementById('mode-now').classList.toggle('active', mode === 'now');
+  for (const [id, m] of [['mode-groups', 'groups'], ['mode-now', 'now']]) {
+    $(id).classList.toggle('active', mode === m);
+    $(id).setAttribute('aria-selected', String(mode === m));
+  }
   restyle();
 }
-document.getElementById('mode-groups').onclick = () => setMode('groups');
-document.getElementById('mode-now').onclick = () => setMode('now');
+$('mode-groups').onclick = () => setMode('groups');
+$('mode-now').onclick = () => setMode('now');
 
 /* ---------- Visicom geocoding (search only, kept in memory) ---------- */
 
 const VISICOM_KEY = (window.SVITLO_CONFIG || {}).VISICOM_KEY || '';
 const geoCache = new Map();
-if (VISICOM_KEY) document.getElementById('visicom-credit').hidden = false;
+if (VISICOM_KEY) $('visicom-credit').hidden = false;
 
 async function geocode(street, house) {
   if (!VISICOM_KEY) return null;
@@ -267,65 +601,207 @@ function buildingAt(ll) {
   return hit;
 }
 
-/* ---------- search ---------- */
+/* ---------- search with suggestions ---------- */
 
-function norm(s) { return String(s || '').toLowerCase().replace(/[\s\-"'.]/g, '').replace(/a/g, 'а'); }
+const search = { street: null, items: [], active: -1 };
+const qEl = $('q'), suggEl = $('sugg');
 
-document.getElementById('search').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const street = document.getElementById('street').value.trim();
-  const house = document.getElementById('house').value.trim();
-  const res = document.getElementById('result');
-  res.hidden = false;
-  const streets = state.groupsData?.streets || {};
-  const sKey = Object.keys(streets).find((s) => s.toLowerCase() === street.toLowerCase())
-    || Object.keys(streets).find((s) => s.toLowerCase().includes(street.toLowerCase()));
-  if (!sKey) { res.innerHTML = 'Вулицю не знайдено у списку ДТЕК.'; return; }
-  const hKey = Object.keys(streets[sKey]).find((h) => norm(h) === norm(house));
-  if (!hKey) { res.innerHTML = `Будинок «${escapeHtml(house)}» на ${escapeHtml(sKey)} не знайдено у списку ДТЕК.`; return; }
-  const groups = (streets[sKey][hKey] || '').split(',').filter(Boolean);
-  if (!groups.length) { res.innerHTML = `${escapeHtml(sKey)} ${escapeHtml(hKey)}: ДТЕК не вказує черги для цієї адреси.`; return; }
-  const addr = `${sKey} ${hKey}`;
-  res.innerHTML = describe(addr, groups);
-  // Find it on the map.
-  let found = null;
-  const base = `${sKey} ${hKey.split('/')[0]}`;
-  state.layer.eachLayer((l) => {
-    const p = l.feature.properties;
-    if (found || p.q === 'street') return;
-    const list = p.a.split('; ');
-    if (list.includes(addr) || list.includes(base)) found = l;
-  });
-  let onStreet = null;
-  if (!found) {
-    state.layer.eachLayer((l) => {
-      const p = l.feature.properties;
-      if (!onStreet && p.q === 'street' && p.a === sKey && streetHouses(l.feature).some((x) => x.house === hKey)) onStreet = l;
-    });
+function parseQuery(text) {
+  if (search.street && text.startsWith(`${search.street},`)) {
+    return { street: search.street, house: text.slice(search.street.length + 1).trim() };
   }
-  if (state.marker) { map.removeLayer(state.marker); state.marker = null; }
-  const exact = found && found.feature.properties.q === 'exact';
-  const geo = exact ? null : await geocode(sKey, hKey);
-  if (geo) {
-    map.setView(geo, 18);
-    state.marker = L.marker(geo).addTo(map);
-    const b = buildingAt(geo);
-    const note = b && b !== found
-      ? 'Точне місце за даними Visicom. На карті цей будинок поки має іншу або приблизну адресу.'
-      : 'Точне місце за даними Visicom.';
-    res.innerHTML += `<div class="approx" style="margin-top:6px">${note}</div>`;
-  } else if (found) {
-    const ll = found.getBounds ? found.getBounds().getCenter() : found.getLatLng();
-    map.setView(ll, 18);
-    state.marker = L.marker(ll).addTo(map);
-    if (!exact) res.innerHTML += '<div class="approx" style="margin-top:6px">Розташування приблизне.</div>';
-  } else if (onStreet) {
-    map.fitBounds(onStreet.getBounds(), { maxZoom: 17 });
-    res.innerHTML += '<div class="approx" style="margin-top:6px">Точного місця будинку на карті немає, підсвічено вулицю.</div>';
+  search.street = null;
+  const tokens = text.toLowerCase().replace(/,/g, ' ').split(/\s+/).filter(Boolean);
+  let house = '';
+  if (tokens.length > 1 && /^\d/.test(tokens[tokens.length - 1])) house = tokens.pop();
+  return { tokens, house };
+}
+
+function matchStreets(tokens) {
+  if (!tokens.length) return [];
+  const streets = Object.keys(state.groupsData?.streets || {});
+  const scored = [];
+  for (const s of streets) {
+    const words = s.toLowerCase().replace(/[.,()]/g, ' ').split(/[\s-]+/).filter(Boolean);
+    let score = 0, ok = true;
+    for (const t of tokens) {
+      const w = words.findIndex((x) => x.startsWith(t));
+      if (w < 0) {
+        if (s.toLowerCase().includes(t)) score += 1; else { ok = false; break; }
+      } else score += w === 0 ? 2 : 3;
+    }
+    if (ok) scored.push({ s, score });
+  }
+  return scored.sort((a, b) => b.score - a.score || streetBare(a.s).localeCompare(streetBare(b.s), 'uk')).slice(0, 8).map((x) => x.s);
+}
+
+function houseList(street, prefix) {
+  const houses = Object.keys(state.groupsData.streets[street] || {}).filter((h) => !h.startsWith(':'));
+  const p = norm(prefix);
+  return houses.filter((h) => !p || norm(h).startsWith(p)).sort(houseCmp);
+}
+
+function showSugg(html, items) {
+  search.items = items; search.active = -1;
+  suggEl.innerHTML = html;
+  suggEl.hidden = !html;
+  qEl.setAttribute('aria-expanded', String(!!html));
+}
+
+function updateSugg() {
+  const text = qEl.value;
+  $('q-clear').hidden = !text;
+  if (!state.groupsData || !text.trim()) { showSugg('', []); return; }
+  const q = parseQuery(text);
+  if (q.street) {
+    const houses = houseList(q.street, q.house);
+    if (!houses.length) { showSugg(`<li class="info">Будинку «${escapeHtml(q.house)}» на ${escapeHtml(q.street)} немає у списку ДТЕК.</li>`, []); return; }
+    const shown = houses.slice(0, 60);
+    showSugg(`<li class="info">${escapeHtml(q.street)}: оберіть будинок</li><li class="houses-grid">${shown.map((h, i) => {
+      const g = groupsOf(q.street, h)[0];
+      return `<button type="button" class="house" data-i="${i}" style="--gc:${GROUP_COLORS[g] || '#bbb'}">${escapeHtml(h)}</button>`;
+    }).join('')}${houses.length > shown.length ? `<span class="hint" style="align-self:center;color:var(--muted);font-size:13px">ще ${houses.length - shown.length}, введіть номер</span>` : ''}</li>`,
+    shown.map((h) => ({ street: q.street, house: h })));
+    return;
+  }
+  const streets = matchStreets(q.tokens);
+  if (!streets.length) { showSugg('<li class="info">Вулицю не знайдено у списку ДТЕК. Спробуйте іншу частину назви.</li>', []); return; }
+  // "Франка 12" straight to the house when the street is unambiguous.
+  if (q.house && streets.length >= 1) {
+    const exact = streets.map((s) => ({ s, h: Object.keys(state.groupsData.streets[s]).find((x) => norm(x) === norm(q.house)) })).filter((x) => x.h);
+    if (exact.length) {
+      showSugg(exact.slice(0, 6).map((x, i) => `<li role="option" data-i="${i}">${escapeHtml(x.s)}, <b>${escapeHtml(x.h)}</b><span class="hint">черга ${groupsOf(x.s, x.h).join(', ') || '—'}</span></li>`).join(''),
+        exact.slice(0, 6).map((x) => ({ street: x.s, house: x.h })));
+      return;
+    }
+  }
+  showSugg(streets.map((s, i) => `<li role="option" data-i="${i}">${escapeHtml(s)}<span class="hint">${Object.keys(state.groupsData.streets[s]).length} буд.</span></li>`).join(''),
+    streets.map((s) => ({ street: s })));
+}
+
+function pick(item) {
+  if (!item) return;
+  if (item.house) {
+    qEl.value = `${item.street}, ${item.house}`;
+    search.street = item.street;
+    showSugg('', []);
+    qEl.blur();
+    selectAddress(item.street, item.house);
+    openSheet();
   } else {
-    res.innerHTML += '<div class="approx" style="margin-top:6px">Цього будинку поки немає на карті.</div>';
+    search.street = item.street;
+    qEl.value = `${item.street}, `;
+    qEl.focus();
+    updateSugg();
+  }
+}
+
+qEl.addEventListener('input', updateSugg);
+qEl.addEventListener('focus', () => { if (qEl.value) updateSugg(); });
+qEl.addEventListener('keydown', (e) => {
+  const n = search.items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!n) return;
+    e.preventDefault();
+    search.active = (search.active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+    suggEl.querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('active', Number(el.dataset.i) === search.active));
+  } else if (e.key === 'Escape') {
+    showSugg('', []);
   }
 });
+$('search').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (search.active >= 0) { pick(search.items[search.active]); return; }
+  const q = parseQuery(qEl.value);
+  if (q.street) {
+    const h = houseList(q.street, q.house);
+    const exact = h.find((x) => norm(x) === norm(q.house));
+    if (exact) { pick({ street: q.street, house: exact }); return; }
+  }
+  if (search.items.length === 1) pick(search.items[0]);
+});
+suggEl.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the input
+suggEl.addEventListener('click', (e) => {
+  e.stopPropagation(); // the clicked element is replaced, so the outside-click handler must not see it
+  const el = e.target.closest('[data-i]');
+  if (el) pick(search.items[Number(el.dataset.i)]);
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#search')) showSugg('', []); });
+$('q-clear').addEventListener('click', () => { qEl.value = ''; search.street = null; updateSugg(); qEl.focus(); });
+
+/* ---------- geolocation: "which building am I in" ---------- */
+
+$('locate').addEventListener('click', () => {
+  if (!navigator.geolocation) { toast('Браузер не дає визначити місце'); return; }
+  $('locate').classList.add('busy');
+  navigator.geolocation.getCurrentPosition((pos) => {
+    $('locate').classList.remove('busy');
+    const ll = L.latLng(pos.coords.latitude, pos.coords.longitude);
+    if (state.meMarker) map.removeLayer(state.meMarker);
+    state.meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me-pin"></div>', iconSize: [18, 18] }), interactive: false }).addTo(map);
+    map.setView(ll, 18);
+    let hit = buildingAt(ll);
+    if (!hit) {
+      let best = 60;
+      state.layer.eachLayer((l) => {
+        if (l.feature.properties.q === 'street') return;
+        const d = ll.distanceTo(l.feature.__center);
+        if (d < best) { best = d; hit = l; }
+      });
+    }
+    if (hit) selectFeature(hit);
+    else toast('Поруч немає будинків з чергою. Знайдіть адресу через пошук.');
+  }, () => {
+    $('locate').classList.remove('busy');
+    toast('Не вдалося визначити місце. Дозвольте доступ до геолокації.');
+  }, { enableHighAccuracy: true, timeout: 15000 });
+});
+
+/* ---------- bottom sheet (phones) ---------- */
+
+const sheet = $('sheet');
+function openSheet() { if (MOBILE.matches) { sheet.classList.add('open'); sheet.classList.remove('peek'); } }
+function closeSheet() { sheet.classList.remove('open'); sheet.classList.add('peek'); $('sheet-body').scrollTop = 0; }
+$('handle').addEventListener('click', () => (sheet.classList.contains('open') ? closeSheet() : openSheet()));
+
+let dragY = null;
+$('handle').addEventListener('touchstart', (e) => { dragY = e.touches[0].clientY; }, { passive: true });
+$('handle').addEventListener('touchend', (e) => {
+  if (dragY == null) return;
+  const dy = e.changedTouches[0].clientY - dragY;
+  dragY = null;
+  if (dy < -30) openSheet(); else if (dy > 30) closeSheet();
+});
+// Swiping down on the sheet's top edge while scrolled to the top also closes it.
+$('sheet-body').addEventListener('touchstart', (e) => { dragY = $('sheet-body').scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+$('sheet-body').addEventListener('touchend', (e) => {
+  if (dragY == null) return;
+  const dy = e.changedTouches[0].clientY - dragY;
+  dragY = null;
+  if (dy > 60 && sheet.classList.contains('open')) closeSheet();
+});
+// Tapping the collapsed sheet opens it.
+$('sheet-body').addEventListener('click', (e) => {
+  if (sheet.classList.contains('peek') && MOBILE.matches && !e.target.closest('button,a,[role=button]')) openSheet();
+});
+
+/** On phones the collapsed sheet shows the first card up to its status line. */
+function updatePeek() {
+  const end = $('cards').querySelector('[data-peek-end]') || $('cards').firstElementChild;
+  let peek = 150;
+  if (end) {
+    const top = sheet.getBoundingClientRect().top;
+    const h = end.getBoundingClientRect().bottom - top + $('sheet-body').scrollTop + 14;
+    peek = Math.round(h);
+  }
+  peek = Math.max(120, Math.min(peek, Math.round(window.innerHeight * 0.5)));
+  document.documentElement.style.setProperty('--peek', `${peek}px`);
+}
+
+function layoutTop() {
+  document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`);
+}
+window.addEventListener('resize', () => { layoutTop(); updatePeek(); });
 
 /* ---------- loading ---------- */
 
@@ -341,18 +817,23 @@ async function loadSchedule() {
   return null;
 }
 
-function renderStatus(meta) {
-  const s = state.schedule;
-  const fmt = (iso) => iso ? new Date(iso).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'short' }) : '—';
+function renderStatus() {
+  const s = state.schedule, meta = state.meta;
+  const fmt = (iso) => (iso ? new Date(iso).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'short' }) : '—');
   const st = meta?.stats;
-  document.getElementById('status').textContent =
-    `Черги по адресах оновлено: ${fmt(meta?.groupsUpdated)}\n`
-    + `Графік ДТЕК: ${s?.fact?.update || '—'}\n`
-    + (s?.attention?.text ? `\n${s.attention.text}\n` : '')
-    + (st ? `\nАдрес ДТЕК: ${st.addresses}. Точно на будинку: ${st.exact + st.viaSlash}, приблизно: ${st.approxBuilding + st.approxPoint}, лише на лінії вулиці: ${st.onStreet}.` : '');
+  $('status').textContent = `Черги по адресах оновлено: ${fmt(meta?.groupsUpdated)}\n`
+    + `Графік ДТЕК оновлено: ${s?.fact?.update || '—'}\n`
+    + (st ? `Адрес ДТЕК: ${st.addresses}. Точно на будинку: ${st.exact + st.viaSlash}, приблизно: ${st.approxBuilding + st.approxPoint}, лише на лінії вулиці: ${st.onStreet}.` : '');
+  const att = s?.attention?.text;
+  $('notice').hidden = !att;
+  if (att) $('notice').textContent = att;
 }
 
+function refresh() { restyle(); renderCards(); }
+
 (async function init() {
+  layoutTop();
+  if (MOBILE.matches) closeSheet();
   const [geo, groupsData, meta, schedule] = await Promise.all([
     fetch('data/map.geojson').then((r) => r.json()).catch(() => ({ type: 'FeatureCollection', features: [] })),
     fetch('data/groups.json').then((r) => r.json()).catch(() => null),
@@ -360,21 +841,29 @@ function renderStatus(meta) {
     loadSchedule(),
   ]);
   state.schedule = schedule;
-  state.groupsData = groupsData;
-  document.getElementById('streets').innerHTML = Object.keys(groupsData?.streets || {})
-    .sort((a, b) => a.localeCompare(b, 'uk')).map((s) => `<option value="${escapeHtml(s)}">`).join('');
+  state.groupsData = groupsData || { streets: {} };
+  state.meta = meta;
 
   state.layer = L.geoJSON(geo, {
     style: styleFor,
     pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5 }),
     onEachFeature: (f, l) => {
       f.__center = l.getBounds ? l.getBounds().getCenter() : l.getLatLng();
-      l.bindPopup(() => (f.properties.q === 'street' ? describeStreet(f) : describe(f.properties.a, f.properties.g, f.properties.q, f.__center, f.properties.src)), { maxHeight: 320 });
+      l.on('click', () => selectFeature(l));
     },
   }).addTo(map);
   restyle();
-  renderStatus(meta);
-  // Refresh "now" colours every 5 minutes and the schedule every 15.
-  setInterval(restyle, 5 * 60 * 1000);
-  setInterval(async () => { const s = await loadSchedule(); if (s) { state.schedule = s; restyle(); renderStatus(meta); } }, 15 * 60 * 1000);
+  renderStatus();
+
+  // Open a shared link (#street|house), else the saved address.
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const [hs, hh] = hash.split('|');
+  if (hs && hh && groupsOf(hs, hh).length) selectAddress(hs, hh);
+  else if (state.my?.kind === 'addr' && groupsOf(state.my.street, state.my.house).length) selectAddress(state.my.street, state.my.house, { pan: true });
+  else if (state.my?.kind === 'group') select(selFromMy(state.my));
+  else renderCards();
+
+  // Keep "now" colours and countdowns fresh, and reload the schedule every 15 minutes.
+  setInterval(refresh, 60 * 1000);
+  setInterval(async () => { const s = await loadSchedule(); if (s) { state.schedule = s; refresh(); renderStatus(); } }, 15 * 60 * 1000);
 })();
