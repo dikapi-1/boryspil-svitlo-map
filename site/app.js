@@ -209,22 +209,33 @@ async function geocode(street, house) {
   if (geoCache.has(text)) return geoCache.get(text);
   let result = null;
   try {
-    const url = 'https://api.visicom.ua/data-api/5.0/uk/geocode.json?categories=adr_address&country=ua&limit=5'
-      + `&near=30.955,50.352&radius=15000&text=${encodeURIComponent(text)}&key=${encodeURIComponent(VISICOM_KEY)}`;
+    // `text` cannot be combined with `near`/`country` (the API answers 401), so the city goes into the text.
+    const url = 'https://api.visicom.ua/data-api/5.0/uk/geocode.json?categories=adr_address&limit=5'
+      + `&text=${encodeURIComponent(text)}&key=${encodeURIComponent(VISICOM_KEY)}`;
     const j = await (await fetch(url)).json();
     const feats = Array.isArray(j.features) ? j.features : (j.type === 'Feature' ? [j] : []);
     const wantHouse = norm(house);
     for (const f of feats) {
       const props = Object.values(f.properties || {}).filter((v) => typeof v === 'string').join(' ');
       const c = f.geo_centroid?.coordinates || (f.geometry?.type === 'Point' ? f.geometry.coordinates : null);
-      if (!c || !/Борисп/i.test(props)) continue;
+      if (!c || f.properties?.settlement !== 'Бориспіль' && !/Борисп/i.test(props)) continue;
       if (f.properties?.name && norm(f.properties.name) !== wantHouse) continue;
+      if (f.properties?.street && !sameStreet(street, f.properties.street)) continue;
       result = L.latLng(c[1], c[0]);
       break;
     }
   } catch (e) { /* network or key problem: fall back to the map's own data */ }
   geoCache.set(text, result);
   return result;
+}
+
+/** "вул. Камінського Сергія" vs Visicom "Сергія Камінського": compare the words, ignoring order and endings. */
+function sameStreet(a, b) {
+  const words = (x) => x.toLowerCase().replace(/^(вул|пров|просп|бульв|пл)\.?\s+/, '').split(/[\s\-.]+/)
+    .filter((w) => w.length > 1).map((w) => w.slice(0, 5));
+  const [wa, wb] = [words(a), words(b)];
+  const [small, big] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
+  return small.length > 0 && small.every((w) => big.includes(w));
 }
 
 /** The map feature (building) that contains a point, if any. */

@@ -26,6 +26,16 @@ jobs:
         with:
           ref: main
       - uses: actions/configure-pages@v5
+      - name: Insert the Visicom key from the repository secret
+        env:
+          VISICOM_KEY: ${{ secrets.VISICOM_KEY }}
+        run: |
+          if [ -n "$VISICOM_KEY" ]; then
+            sed -i "s/VISICOM_KEY: ''/VISICOM_KEY: '${VISICOM_KEY}'/" site/config.js
+            echo "Visicom key inserted"
+          else
+            echo "No VISICOM_KEY secret, address search uses map data only"
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
