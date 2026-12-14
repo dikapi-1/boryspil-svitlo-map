@@ -41,6 +41,7 @@
     <div id="sheet-body">
       <section id="cards"><div class="loading">Завантаження даних…</div></section>
       <div id="notice" hidden></div>
+      <section id="news" hidden></section>
 
       <section id="legend-box">
         <div class="section-head">
@@ -61,6 +62,7 @@
       <details id="about">
         <summary>Про дані та джерела</summary>
         <div id="status"></div>
+        <div id="sources"></div>
         <p>
           Неофіційний проєкт. Черги взято з <a href="https://www.dtek-krem.com.ua/ua/shutdowns" target="_blank" rel="noopener">сайту ДТЕК КРЕМ</a>,
           графіки з <a href="https://github.com/Baskerville42/outage-data-ua" target="_blank" rel="noopener">outage-data-ua</a>,
@@ -69,7 +71,9 @@
           пошук адрес: <a href="https://api.visicom.ua" target="_blank" rel="noopener">Картографічні дані © АТ «Візіком»</a></span>.
         </p>
         <p>
-          Оперативні зміни графіка: <a href="https://t.me/electronewsboryspil" target="_blank" rel="noopener">ElectroNews Бориспіль</a> у Telegram.
+          Кожні 30 хвилин сайт збирає графік ДТЕК з двох джерел (бере новіший), відключення за кожною адресою з сайту ДТЕК
+          (так видно аварійні) і дописи публічних Telegram-каналів: <a href="https://t.me/electronewsboryspil" target="_blank" rel="noopener">ElectroNews Бориспіль</a>,
+          BoryspilNews, ДТЕК, Укренерго, Київська ОВА. Прогноз ElectroNews звіряється з графіком ДТЕК.
           Графік може змінитися будь-коли, тож перевіряйте свою адресу на сайті ДТЕК.
         </p>
       </details>

@@ -1,10 +1,15 @@
 /* Світло Бориспіль: map of outage groups per building. */
 'use strict';
 
+// Live data collected every ~30 minutes (schedule from the newest source, outages by address,
+// Telegram posts, schedule changes): see collector/collect-live.mjs. Kept on a separate branch.
+const LIVE_URL = 'https://raw.githubusercontent.com/dikapi-1/boryspil-svitlo-map/live-data/live.json';
+// Fallbacks when live data is unavailable or old.
 const SCHEDULE_URLS = [
   'https://raw.githubusercontent.com/Baskerville42/outage-data-ua/main/data/kyiv-region.json',
   'data/schedule.json',
 ];
+const LIVE_MAX_AGE = 3 * 3600 * 1000;
 const GROUPS = ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
 // Six hue families (one per main group), .1 deeper and .2 lighter, softened so the map stays calm.
 const GROUP_COLORS = {
@@ -22,6 +27,8 @@ const SLOT = {
   off: { label: 'Світла немає', color: '#d9534f', bar: '#d64545', rank: 2 },
 };
 const NO_DATA = { label: 'Немає графіка', color: '#9e9e9e', bar: '#d8d8dc', rank: -1 };
+// An outage the DTEK address form reports right now (emergency repairs etc.), beyond the schedule.
+const EMERGENCY = { label: 'Аварійне відключення (дані ДТЕК)', color: '#7a1f6b', bar: '#7a1f6b', rank: 3 };
 const HOUR_TO_SLOTS = {
   yes: ['on', 'on'], no: ['off', 'off'], first: ['off', 'on'], second: ['on', 'off'],
   maybe: ['maybe', 'maybe'], mfirst: ['maybe', 'on'], msecond: ['on', 'maybe'],
@@ -30,7 +37,7 @@ const MY_KEY = 'svitlo.my';
 const MOBILE = window.matchMedia('(max-width: 760px)');
 
 const state = {
-  mode: 'groups', solo: null, schedule: null, groupsData: null, meta: null, layer: null,
+  mode: 'groups', solo: null, schedule: null, groupsData: null, meta: null, layer: null, live: null, outages: new Map(),
   sel: null, selMarker: null, meMarker: null, my: loadMy(),
 };
 
@@ -174,11 +181,185 @@ function periods(slots, want) {
   return out;
 }
 
+/* ---------- live data: outages by address, Telegram, schedule changes ---------- */
+
+const isEmergency = (reason) => /аварі|екстрен/i.test(reason) && !/графік/i.test(reason);
+
+/** Address -> outage the DTEK address form reported at the last collection. Key: "street house". */
+function indexOutages() {
+  const map = new Map();
+  const o = state.live?.outages;
+  for (const it of o?.items || []) {
+    const reason = o.reasons[it.r] || 'Відключення';
+    for (const h of it.h) map.set(`${it.s} ${h}`, { reason, from: it.from, to: it.to, at: o.at });
+  }
+  state.outages = map;
+}
+
+const outageActive = (o) => o && (!o.from || new Date(o.from) <= Date.now()) && (!o.to || new Date(o.to) > Date.now());
+
+function outageAt(street, house) {
+  const o = state.outages.get(`${street} ${house}`);
+  if (!o) return null;
+  if (o.to && new Date(o.to) <= Date.now()) return null; // already over by DTEK's estimate
+  return o;
+}
+
+/** An active outage at any address of a map feature (building or street segment). */
+function featureOutage(f) {
+  if (!state.outages.size) return null;
+  const p = f.properties;
+  const keys = p.q === 'street'
+    ? streetHouses(f).filter((x) => !x.house.startsWith(':')).map((x) => `${p.a} ${x.house}`)
+    : String(p.a).split('; ');
+  for (const k of keys) { const o = state.outages.get(k); if (outageActive(o)) return o; }
+  return null;
+}
+
+const clock = (iso) => new Date(iso).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+function dayWord(iso) {
+  const d = kyivParts(new Date(iso)).date;
+  return d === kyivDate(0) ? '' : d === kyivDate(1) ? 'завтра ' : d === kyivDate(-1) ? 'вчора ' : `${d.slice(8, 10)}.${d.slice(5, 7)} `;
+}
+const when = (iso) => `${dayWord(iso)}${clock(iso)}`;
+function ago(iso) {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return 'щойно';
+  if (m < 60) return `${m} хв тому`;
+  if (m < 24 * 60) return `${Math.floor(m / 60)} год тому`;
+  return when(iso);
+}
+
+function outageBlock(o) {
+  const emergency = isEmergency(o.reason);
+  const active = outageActive(o);
+  const span = `${o.from ? `з ${when(o.from)}` : ''}${o.to ? ` орієнтовно до ${when(o.to)}` : ''}`;
+  const main = !active ? `Заплановано: ${escapeHtml(o.reason)}` : emergency ? 'Аварійне відключення' : 'Зараз відключення';
+  return `<div class="status outage ${emergency ? 'emergency' : 'off'}" style="--sc:${emergency ? EMERGENCY.color : SLOT.off.color}"><span class="dot"></span><div>
+    <div class="status-main">${main}</div>
+    <div class="status-sub">${active ? `${escapeHtml(o.reason)}, ` : ''}${span}.</div>
+    <div class="who">За даними сайту ДТЕК для цієї адреси на ${clock(o.at)}</div></div></div>`;
+}
+
+const clip = (t, n) => (t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, '')}…` : t);
+const POST_KIND = { emergency: 'Аварія', change: 'Зміни', forecast: 'Графік', info: 'Новина' };
+
+/** Changes, cross-checks and Telegram mentions for the groups of the selected place. */
+function liveNotes(groups) {
+  const L = state.live;
+  if (!L) return '';
+  const today = kyivDate(0), tomorrow = kyivDate(1);
+  const dayName = (d) => (d === today ? 'сьогодні' : 'завтра');
+  const out = [];
+  for (const c of L.changes || []) {
+    if (!groups.includes(c.group) || (c.date !== today && c.date !== tomorrow)) continue;
+    out.push(`<div class="live-note change"><b>Графік черги ${c.group} на ${dayName(c.date)} змінено о ${clock(c.at)}.</b> Було без світла: ${c.before}. Тепер: ${c.after}.</div>`);
+  }
+  for (const ch of L.checks || []) {
+    if (ch.date !== today && ch.date !== tomorrow) continue;
+    for (const g of ch.groups) {
+      if (!groups.includes(g.group)) continue;
+      out.push(`<div class="live-note check">Черга ${g.group}, ${dayName(ch.date)}: у <a href="${ch.url}" target="_blank" rel="noopener">${escapeHtml(ch.source)}</a>${ch.asOf ? ` (станом на ${ch.asOf})` : ''} інший графік: без світла ${g.theirs}. У ДТЕК: ${g.dtek}.</div>`);
+    }
+  }
+  const since = Date.now() - 6 * 3600000;
+  const posts = (L.posts || []).filter((p) => new Date(p.date) > since && p.kind !== 'forecast' && p.groups.some((g) => groups.includes(g))).slice(0, 3);
+  for (const p of posts) {
+    out.push(`<div class="live-note post ${p.kind}"><span class="meta">${escapeHtml(p.source)} · ${ago(p.date)}</span> ${escapeHtml(clip(p.text, 220))} <a href="${p.url}" target="_blank" rel="noopener">у Telegram</a></div>`);
+  }
+  return out.join('');
+}
+
+function newsPost(p) {
+  const photo = p.photo ? ' <span class="photo-tag">фото</span>' : '';
+  return `<div class="post ${p.kind}">
+    <div class="meta"><span class="tag">${POST_KIND[p.kind] || 'Новина'}</span>${escapeHtml(p.source)} · ${ago(p.date)}${p.edited ? ' · змінено' : ''}</div>
+    <div class="text">${escapeHtml(clip(p.text.replace(/\n{2,}/g, '\n'), 320)) || '<i>Без тексту</i>'}${photo}</div>
+    <a href="${p.url}" target="_blank" rel="noopener">Відкрити в Telegram</a></div>`;
+}
+
+/** "Що відбувається": outages by address, schedule changes, Telegram posts. */
+function renderNews() {
+  const el = $('news');
+  const L = state.live;
+  if (!el || !L) return;
+  const parts = [];
+
+  // Outages reported by DTEK for addresses right now.
+  const streets = new Map();
+  let houses = 0, emergencyHouses = 0;
+  for (const it of L.outages?.items || []) {
+    const reason = L.outages.reasons[it.r] || '';
+    const o = { from: it.from, to: it.to };
+    if (!outageActive(o)) continue;
+    houses += it.h.length;
+    if (!isEmergency(reason)) continue;
+    emergencyHouses += it.h.length;
+    const s = streets.get(it.s) || { n: 0, to: null };
+    s.n += it.h.length;
+    if (it.to && (!s.to || it.to > s.to)) s.to = it.to;
+    streets.set(it.s, s);
+  }
+  if (L.outages) {
+    const list = [...streets.entries()].sort((a, b) => b[1].n - a[1].n);
+    const shown = list.slice(0, 8).map(([s, v]) => `<li><button type="button" data-street="${escapeHtml(s)}">${escapeHtml(s)}</button> <span>${v.n} буд.${v.to ? `, до ~${when(v.to)}` : ''}</span></li>`).join('');
+    parts.push(emergencyHouses
+      ? `<div class="emerg"><b>Аварійні відключення зараз: ${emergencyHouses} буд. на ${list.length} вул.</b>
+        <ul>${shown}</ul>${list.length > 8 ? `<div class="small">та ще ${list.length - 8} вулиць</div>` : ''}
+        <div class="small">За даними сайту ДТЕК на ${clock(L.outages.at)}${L.outages.stale ? ' (останній успішний збір)' : ''}. Усього відключень за адресами, разом із графіком: ${houses} буд.</div></div>`
+      : `<div class="small">ДТЕК не повідомляє про аварійні відключення в Борисполі (перевірено о ${clock(L.outages.at)}).</div>`);
+  }
+
+  // Schedule changes.
+  const today = kyivDate(0), tomorrow = kyivDate(1);
+  const changes = (L.changes || []).filter((c) => c.date === today || c.date === tomorrow);
+  if (changes.length) {
+    const byTime = new Map();
+    for (const c of changes) {
+      const k = `${c.at}|${c.date}`;
+      if (!byTime.has(k)) byTime.set(k, { at: c.at, date: c.date, groups: [] });
+      byTime.get(k).groups.push(c.group);
+    }
+    parts.push(`<div class="changes"><b>Зміни графіка ДТЕК</b><ul>${[...byTime.values()].slice(0, 5).map((x) => `<li>${when(x.at)}: на ${x.date === today ? 'сьогодні' : 'завтра'}, черги ${x.groups.join(', ')}</li>`).join('')}</ul></div>`);
+  }
+
+  // Telegram.
+  const posts = (L.posts || []).filter((p) => p.kind !== 'info' || p.channel === 'electronewsboryspil');
+  if (posts.length) {
+    const first = posts.slice(0, 4).map(newsPost).join('');
+    const rest = posts.slice(4, 30).map(newsPost).join('');
+    parts.push(`<div class="posts"><b>Telegram</b>${first}${rest ? `<details><summary>Ще ${Math.min(posts.length, 30) - 4}</summary>${rest}</details>` : ''}</div>`);
+  }
+
+  el.innerHTML = `<div class="section-head"><h2>Що відбувається</h2><span class="small" style="margin:0">оновлено ${ago(L.updated)}</span></div>${parts.join('')}`;
+  el.hidden = !parts.length;
+}
+
+$('news').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-street]');
+  if (!b) return;
+  const street = b.dataset.street;
+  const houses = [...state.outages.entries()].filter(([k, o]) => k.startsWith(`${street} `) && outageActive(o)).map(([k]) => k.slice(street.length + 1));
+  const first = houses.sort(houseCmp)[0];
+  if (first && groupsOf(street, first).length) { selectAddress(street, first); openSheet(); }
+});
+
+function renderSources() {
+  const el = $('sources');
+  const src = state.live?.sources;
+  if (!el || !src) return;
+  el.innerHTML = `<b>Оперативні джерела</b> (збір кожні 30 хв):<ul>${Object.values(src).map((v) => `<li class="${v.ok ? 'ok' : 'err'}">${v.ok ? '✓' : '✗'} <a href="${v.url}" target="_blank" rel="noopener">${escapeHtml(v.name)}</a>${v.ok ? '' : `: недоступне (${escapeHtml(v.error || 'помилка')})`}</li>`).join('')}</ul>`;
+}
+
 /* ---------- map styling ---------- */
 
 function featureColor(f) {
   const g = f.properties.g;
-  if (state.mode === 'now') return worstNow(g).color;
+  if (state.mode === 'now') {
+    const out = featureOutage(f);
+    if (out) return isEmergency(out.reason) ? EMERGENCY.color : SLOT.off.color;
+    return worstNow(g).color;
+  }
   return GROUP_COLORS[g[0]] || '#9e9e9e';
 }
 
@@ -262,11 +443,12 @@ function badges(groups) {
   return `<div class="badges">${groups.map((g) => `<span class="badge" style="--gc:${GROUP_COLORS[g] || '#999'}"><i></i>Черга ${g}</span>`).join('')}</div>`;
 }
 
-function statusBlocks(groups) {
+/** byPlan: an actual outage is shown above, so this is only what the schedule says. */
+function statusBlocks(groups, byPlan = false) {
   return groups.map((g) => {
     const s = groupStatus(g);
-    return `<div class="status ${s.key}" style="--sc:${s.st.color}"><span class="dot"></span><div>
-      ${groups.length > 1 ? `<div class="who">Черга ${g}</div>` : ''}
+    return `<div class="status ${s.key}${byPlan ? ' plan' : ''}" style="--sc:${s.st.color}"><span class="dot"></span><div>
+      ${groups.length > 1 || byPlan ? `<div class="who">${byPlan ? 'За графіком' : ''}${groups.length > 1 ? `${byPlan ? ', ч' : 'Ч'}ерга ${g}` : ''}</div>` : ''}
       <div class="status-main">${s.main}</div><div class="status-sub">${s.sub}${s.preset ? ' (за тижневим шаблоном)' : ''}</div></div></div>`;
   }).join('');
 }
@@ -327,12 +509,14 @@ function placeCard(sel) {
   if (sel.kind === 'addr') actions += '<button type="button" class="btn" data-act="share">Поділитися</button>';
   if (sel.kind === 'addr' && sel.ll) actions += '<button type="button" class="btn" data-act="zoom">На карті</button>';
   const notes = (sel.notes || []).map((n) => `<div class="note">${n}</div>`).join('');
+  const out = sel.kind === 'addr' ? outageAt(sel.street, sel.house) : null;
   return `<article class="card place">
     <div class="card-label">${label}${isMy ? '' : '<button type="button" class="close" data-act="close" aria-label="Закрити">×</button>'}</div>
     <h3>${title}</h3>
     ${sel.kind === 'group' ? '' : badges(groups)}
-    <div data-peek-end>${groups.length ? statusBlocks(groups) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
+    <div data-peek-end>${out ? outageBlock(out) : ''}${groups.length ? statusBlocks(groups, outageActive(out)) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
     ${groups.length ? schedulePart(groups) : ''}
+    ${groups.length ? liveNotes(groups) : ''}
     ${notes}
     ${actions ? `<div class="actions">${actions}</div>` : ''}
     ${sel.osm || ''}
@@ -558,8 +742,10 @@ function renderLegend() {
   } else {
     const n = kyivNow();
     const from = hhmm(nowSlot()), to = hhmm(nowSlot() + 1);
-    el.innerHTML = [SLOT.on, SLOT.maybe, SLOT.off, NO_DATA].map((s) => `<div class="srow" style="--sc:${s.color}"><i></i>${s.label}</div>`).join('')
-      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}.</span></div>`;
+    const rows = [SLOT.on, SLOT.maybe, SLOT.off, NO_DATA];
+    if (state.outages.size) rows.splice(3, 0, EMERGENCY);
+    el.innerHTML = rows.map((s) => `<div class="srow" style="--sc:${s.color}"><i></i>${s.label}</div>`).join('')
+      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}${state.outages.size ? ', а також відключення, про які ДТЕК повідомляє за адресами' : ''}.</span></div>`;
   }
 }
 
@@ -844,7 +1030,25 @@ window.addEventListener('resize', () => { layoutTop(); updatePeek(); });
 
 /* ---------- loading ---------- */
 
+/** Live data (see LIVE_URL); sets state.live and the outage index. Returns its schedule, or null. */
+async function loadLive() {
+  try {
+    const r = await fetch(`${LIVE_URL}?t=${Math.floor(Date.now() / 60000)}`, { cache: 'no-cache' });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (Date.now() - new Date(j.updated).getTime() > LIVE_MAX_AGE) return null;
+    state.live = j;
+    indexOutages();
+    renderNews();
+    return j.schedule?.fact && j.schedule?.preset ? { ...j.schedule, from: `live:${j.schedule.from}` } : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 async function loadSchedule() {
+  const live = await loadLive();
+  if (live) return live;
   for (const url of SCHEDULE_URLS) {
     try {
       const r = await fetch(url, { cache: 'no-cache' });
@@ -861,14 +1065,16 @@ function renderStatus() {
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'short' }) : '—');
   const st = meta?.stats;
   $('status').textContent = `Черги по адресах оновлено: ${fmt(meta?.groupsUpdated)}\n`
-    + `Графік ДТЕК оновлено: ${s?.fact?.update || '—'}\n`
+    + `Графік ДТЕК оновлено: ${s?.fact?.update || '—'}${s?.from ? ` (джерело: ${s.from.replace('live:', '')})` : ''}\n`
+    + (state.live ? `Оперативні дані зібрано: ${fmt(state.live.updated)}\n` : '')
     + (st ? `Адрес ДТЕК: ${st.addresses}. Точно на будинку: ${st.exact + st.viaSlash}, приблизно: ${st.approxBuilding + st.approxPoint}, лише на лінії вулиці: ${st.onStreet}.` : '');
+  renderSources();
   const att = s?.attention?.text;
   $('notice').hidden = !att;
   if (att) $('notice').textContent = att;
 }
 
-function refresh() { restyle(); renderCards(); }
+function refresh() { restyle(); renderCards(); renderNews(); }
 
 (async function init() {
   layoutTop();

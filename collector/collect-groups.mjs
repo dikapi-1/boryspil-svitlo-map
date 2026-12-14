@@ -8,82 +8,14 @@
 // Usage: node collector/collect-groups.mjs [--limit N]
 
 import { chromium } from 'playwright';
+import { openPage, readInline, fetchStreetRaw, groupsOfRecord, PAGE_URL, CITY } from '../lib/dtek.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-const PAGE_URL = 'https://www.dtek-krem.com.ua/ua/shutdowns';
-const CITY = 'м. Бориспіль';
 const DELAY_MS = Number(process.env.DELAY_MS || 1200);
 const OUT_DIR = path.resolve('site/data');
 const limitArg = process.argv.indexOf('--limit');
 const LIMIT = limitArg > 0 ? Number(process.argv[limitArg + 1]) : Infinity;
-
-async function openPage(browser) {
-  const context = await browser.newContext({
-    locale: 'uk-UA',
-    timezoneId: 'Europe/Kyiv',
-    userAgent:
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  });
-  const page = await context.newPage();
-  for (let attempt = 1; attempt <= 4; attempt++) {
-    try {
-      await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
-      await page.waitForFunction(
-        () => [...document.scripts].some((s) => s.textContent.includes('DisconSchedule.streets')),
-        null,
-        { timeout: 45000 },
-      );
-      return page;
-    } catch (e) {
-      console.warn(`Attempt ${attempt} to open the page failed: ${e.message}`);
-      await page.waitForTimeout(5000 * attempt);
-    }
-  }
-  throw new Error('Could not open the DTEK page (anti-bot challenge not passed?)');
-}
-
-function readInline(page) {
-  return page.evaluate(() => {
-    const t = [...document.scripts].find((s) => s.textContent.includes('DisconSchedule.streets')).textContent;
-    const grab = (name) => {
-      const part = t.split(`DisconSchedule.${name} =`)[1];
-      if (!part) return null;
-      return JSON.parse(part.split(/\n\s*DisconSchedule\./)[0].trim().replace(/;$/, ''));
-    };
-    return { streets: grab('streets'), fact: grab('fact'), preset: grab('preset') };
-  });
-}
-
-async function fetchStreet(page, street) {
-  return page.evaluate(
-    async ({ city, street }) => {
-      const csrf = document.querySelector('meta[name=csrf-token]')?.content;
-      const p = new URLSearchParams({ method: 'getHomeNum' });
-      [['city', city], ['street', street], ['updateFact', '']].forEach(([n, v], i) => {
-        p.append(`data[${i}][name]`, n);
-        p.append(`data[${i}][value]`, v);
-      });
-      const r = await fetch('/ua/ajax', {
-        method: 'POST',
-        headers: {
-          'X-CSRF-Token': csrf,
-          'X-Requested-With': 'XMLHttpRequest',
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        },
-        body: p,
-      });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const j = await r.json();
-      const out = {};
-      for (const [h, v] of Object.entries(j.data || {})) {
-        out[h] = (v.sub_type_reason || []).map((g) => g.replace('GPV', '')).join(',');
-      }
-      return out;
-    },
-    { city: CITY, street },
-  );
-}
 
 async function main() {
   const browser = await chromium.launch({ headless: true });
@@ -101,7 +33,8 @@ async function main() {
       let ok = false;
       for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
         try {
-          result[s] = await fetchStreet(page, s);
+          const raw = await fetchStreetRaw(page, s);
+          result[s] = Object.fromEntries(Object.entries(raw).map(([h, v]) => [h, groupsOfRecord(v)]));
           ok = true;
         } catch (e) {
           console.warn(`${s}: ${e.message} (attempt ${attempt})`);
