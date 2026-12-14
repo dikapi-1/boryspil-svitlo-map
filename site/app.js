@@ -61,8 +61,10 @@ async function setupBasemap() {
     map.createPane('labels');
     map.getPane('labels').style.zIndex = 450;
     map.getPane('labels').style.pointerEvents = 'none';
-    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type !== 'symbol') }, attribution, interactive: false }).addTo(map);
-    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type === 'symbol') }, pane: 'labels', interactive: false }).addTo(map);
+    // Phones have 3x screens: drawing the basemap at 2x looks the same and is more than twice as fast.
+    const gl2 = { interactive: false, pixelRatio: Math.min(window.devicePixelRatio || 1, 2), fadeDuration: 0 };
+    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type !== 'symbol') }, attribution, ...gl2 }).addTo(map);
+    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type === 'symbol') }, pane: 'labels', ...gl2 }).addTo(map);
   } catch (e) {
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19, className: 'muted-tiles',
@@ -75,32 +77,56 @@ const $ = (id) => document.getElementById(id);
 
 /* ---------- time & schedule ---------- */
 
+// Creating an Intl formatter is slow, and the map asks for the time for every building when it
+// repaints, so the formatters are made once and today's slots are cached for the current minute.
+const KYIV_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23',
+});
+const KYIV_DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' });
+
 function kyivParts(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23',
-  }).formatToParts(date);
+  const parts = KYIV_FMT.formatToParts(date);
   const p = Object.fromEntries(parts.map((x) => [x.type, x.value]));
   const wd = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }[p.weekday];
   return { hour: Number(p.hour), minute: Number(p.minute), weekday: wd, date: `${p.year}-${p.month}-${p.day}` };
 }
-const kyivNow = () => kyivParts();
+// Results that only change once a minute (or when a new schedule arrives).
+const minuteCache = { minute: -1, schedule: null, now: null, slots: new Map(), keys: new Map() };
+function cached() {
+  const m = Math.floor(Date.now() / 60000);
+  if (m !== minuteCache.minute || state.schedule !== minuteCache.schedule) {
+    minuteCache.minute = m; minuteCache.schedule = state.schedule;
+    minuteCache.now = kyivParts(); minuteCache.slots.clear(); minuteCache.keys.clear();
+  }
+  return minuteCache;
+}
+const kyivNow = () => cached().now;
 const nowSlot = () => { const n = kyivNow(); return n.hour * 2 + (n.minute >= 30 ? 1 : 0); };
 const nowMinutes = () => { const n = kyivNow(); return n.hour * 60 + n.minute; };
 
 /** Kyiv calendar date (YYYY-MM-DD) that is `offset` days from today. */
 function kyivDate(offset) {
-  return kyivParts(new Date(Date.now() + offset * 86400000)).date;
+  const c = cached();
+  const k = `date${offset}`;
+  if (!c.keys.has(k)) c.keys.set(k, KYIV_DAY_FMT.format(new Date(Date.now() + offset * 86400000)));
+  return c.keys.get(k);
 }
 
 function factKeyFor(date) {
   const keys = Object.keys(state.schedule?.fact?.data || {});
-  return keys.find((k) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' }).format(new Date(Number(k) * 1000)) === date);
+  return keys.find((k) => KYIV_DAY_FMT.format(new Date(Number(k) * 1000)) === date);
 }
 
 /** 48 half-hour slots for a group on today (0) or tomorrow (1): the actual schedule if published, else the weekly preset. */
 function daySlots(group, offset = 0) {
   const s = state.schedule;
   if (!s) return null;
+  const c = cached(), ck = `${group}|${offset}`;
+  if (!c.slots.has(ck)) c.slots.set(ck, computeDaySlots(s, group, offset));
+  return c.slots.get(ck);
+}
+
+function computeDaySlots(s, group, offset) {
   const gk = `GPV${group}`;
   const fk = factKeyFor(kyivDate(offset));
   let hours = fk && s.fact.data[fk]?.[gk];
@@ -707,11 +733,13 @@ function select(sel) {
 }
 
 function streetHouses(f) {
+  if (f.__houses) return f.__houses;
   const h = String(f.properties.h || '');
-  return h.split(h.includes('|') ? '|' : ' ').filter(Boolean).map((x) => {
+  f.__houses = h.split(h.includes('|') ? '|' : ' ').filter(Boolean).map((x) => {
     const i = x.lastIndexOf(':');
     return { house: x.slice(0, i), groups: x.slice(i + 1).split('+') };
   });
+  return f.__houses;
 }
 
 /** Find a DTEK address on the map: its building, or failing that the street segment it is on. */
@@ -1387,6 +1415,7 @@ function refresh() { restyle(); renderCards(); renderNews(); }
 
   state.layer = L.geoJSON(geo, {
     style: styleFor,
+    smoothFactor: 1.5, // simpler outlines to draw; invisible at these sizes
     pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5 }),
     onEachFeature: (f, l) => {
       f.__center = l.getBounds ? l.getBounds().getCenter() : l.getLatLng();
@@ -1394,7 +1423,13 @@ function refresh() { restyle(); renderCards(); renderNews(); }
     },
   }).addTo(map);
   restyle();
-  map.on('zoomend', () => { restyle(); drawReports(); });
+  // Line widths and dot sizes change only between zoom 13 and 17: no need to restyle every building on each zoom.
+  let zoomClass = map.getZoom();
+  map.on('zoomend', () => {
+    const zc = Math.max(13, Math.min(17, map.getZoom()));
+    if (zc !== zoomClass) { zoomClass = zc; restyle(); }
+    drawReports();
+  });
   renderStatus();
 
   // Open a shared link (#street|house), else the saved address.
