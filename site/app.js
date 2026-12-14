@@ -154,7 +154,8 @@ function osmHelp(ll, ask) {
 }
 
 function streetHouses(f) {
-  return String(f.properties.h || '').split(' ').filter(Boolean).map((x) => {
+  const h = String(f.properties.h || '');
+  return h.split(h.includes('|') ? '|' : ' ').filter(Boolean).map((x) => {
     const i = x.lastIndexOf(':');
     return { house: x.slice(0, i), groups: x.slice(i + 1).split('+') };
   });
@@ -166,7 +167,7 @@ function describeStreet(f) {
     return `<tr><td>${escapeHtml(house)}</td><td><b>${groups.join(', ')}</b></td><td><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${ns.color}" title="${ns.label}"></span></td></tr>`;
   }).join('');
   return `<div class="popup-addr">${escapeHtml(f.properties.a)}</div>
-    <div class="approx">Точне місце цих будинків на карті невідоме. Черги за номерами будинків:</div>
+    <div class="approx">Точне місце цих будинків невідоме, ділянку вулиці визначено за нумерацією ${f.properties.k === 'fit' ? 'сусідніх будинків' : 'від центру міста'} і вона приблизна. Черги за номерами будинків:</div>
     <table class="houses">${rows}</table>
     ${osmHelp(f.__center, true)}`;
 }
