@@ -1,17 +1,17 @@
 {
- "groupsUpdated": "2026-12-14T07:13:57.270Z",
+ "groupsUpdated": "2026-12-14T08:49:49.255Z",
  "osmUpdated": "2026-12-13T21:58:58.075Z",
- "built": "2026-12-14T07:14:38.806Z",
+ "built": "2026-12-14T08:49:49.838Z",
  "stats": {
-  "addresses": 14149,
-  "noGroup": 16,
+  "addresses": 14179,
+  "noGroup": 0,
   "exact": 1451,
   "viaWikimapia": 613,
   "viaSlash": 1804,
   "approxBuilding": 1844,
   "approxPoint": 1324,
   "onStreet": 6789,
-  "unplaced": 921,
+  "unplaced": 967,
   "streetsTotal": 488,
   "streetsFound": 358
  }
