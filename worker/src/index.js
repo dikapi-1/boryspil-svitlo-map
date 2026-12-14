@@ -16,7 +16,10 @@ import { kickWorkflows } from './kick.js';
 
 const WINDOW_MIN = 120; // reports shown on the map
 const KEEP_MIN = 180; // reports deleted after this
-const PER_HOUR = 10; // reports per IP or device per hour
+const MAX_ACTIVE = 3; // addresses one device can have marks on at once (within WINDOW_MIN)
+// Mobile networks put many people behind one IP, so the IP limit is looser: it only stops a script
+// that clears its device id.
+const MAX_ACTIVE_IP = 15;
 const MIN_GAP_S = 15; // seconds between two reports from one IP or device
 const PER_DAY = 20000; // all reports per day, keeps the free plan's write limit safe
 const GROUPS_TTL = 6 * 3600 * 1000;
@@ -134,11 +137,17 @@ export class Reports extends DurableObject {
     const dayKey = `count:${new Date(now).toISOString().slice(0, 10)}`;
     const day = Number(this.kvGet(dayKey) || 0);
     if (day >= PER_DAY) return { status: 429, body: { error: 'Забагато відміток сьогодні, спробуйте пізніше' } };
-    // Changing one's own vote for the same address is not limited by the gap.
-    const mine = this.sql.exec(`SELECT COUNT(*) AS n, MAX(CASE WHEN street = ? AND house = ? THEN 0 ELSE ts END) AS last
-      FROM reports WHERE ts > ? AND (ip = ? OR dev = ?)`, street, house, now - 3600000, ipH, devH).one();
-    if (mine.last && now - mine.last < MIN_GAP_S * 1000) return { status: 429, body: { error: 'Зачекайте кілька секунд' } };
-    if (mine.n >= PER_HOUR) return { status: 429, body: { error: 'Забагато відміток за годину з цього пристрою' } };
+    // Marks this IP or device already has on the map. Changing the vote for the same address is always allowed.
+    const active = (col, val) => this.sql.exec(`SELECT COUNT(DISTINCT street || '|' || house) AS n,
+      MAX(CASE WHEN street = ? AND house = ? THEN 0 ELSE ts END) AS last
+      FROM reports WHERE ts > ? AND ${col} = ? AND NOT (street = ? AND house = ?)`,
+    street, house, now - WINDOW_MIN * 60000, val, street, house).one();
+    const byDev = active('dev', devH), byIp = active('ip', ipH);
+    const last = byDev.last || 0; // not by IP: neighbours on one mobile IP should not wait for each other
+    if (last && now - last < MIN_GAP_S * 1000) return { status: 429, body: { error: 'Зачекайте кілька секунд' } };
+    if (byDev.n >= MAX_ACTIVE || byIp.n >= MAX_ACTIVE_IP) {
+      return { status: 429, body: { error: `Можна мати не більше ${MAX_ACTIVE} відміток одночасно. Нові можна буде поставити, коли старі зникнуть (за ${WINDOW_MIN / 60} год після відмітки).` } };
+    }
 
     // One vote per address per device and per IP: a new one replaces the old.
     this.sql.exec('DELETE FROM reports WHERE street = ? AND house = ? AND (ip = ? OR dev = ?)', street, house, ipH, devH);
