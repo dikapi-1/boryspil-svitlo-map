@@ -6,19 +6,20 @@ const SCHEDULE_URLS = [
   'data/schedule.json',
 ];
 const GROUPS = ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'];
+// Six hue families (one per main group), .1 deeper and .2 lighter, softened so the map stays calm.
 const GROUP_COLORS = {
-  '1.1': '#c62828', '1.2': '#ef9a9a',
-  '2.1': '#e65100', '2.2': '#ffb74d',
-  '3.1': '#9e8600', '3.2': '#ffe066',
-  '4.1': '#2e7d32', '4.2': '#a5d6a7',
-  '5.1': '#1565c0', '5.2': '#90caf9',
-  '6.1': '#6a1b9a', '6.2': '#ce93d8',
+  '1.1': '#d0505f', '1.2': '#eda3ac',
+  '2.1': '#e07b39', '2.2': '#f2b98a',
+  '3.1': '#c9a42c', '3.2': '#ead584',
+  '4.1': '#3f9a62', '4.2': '#9fd3b0',
+  '5.1': '#3c78c9', '5.2': '#a4c4ec',
+  '6.1': '#8758b8', '6.2': '#cbb3e6',
 };
 // Half-hour slot states. DTEK gives one value per hour; first/second mean only that half is off.
 const SLOT = {
-  on: { label: 'Світло є', color: '#2e9e4f', bar: '#bfe3c8', rank: 0 },
-  maybe: { label: 'Можливе відключення', color: '#e8b400', bar: '#f2cf5b', rank: 1 },
-  off: { label: 'Світла немає', color: '#d64545', bar: '#d64545', rank: 2 },
+  on: { label: 'Світло є', color: '#43a86a', bar: '#bfe3c8', rank: 0 },
+  maybe: { label: 'Можливе відключення', color: '#e6b530', bar: '#f2cf5b', rank: 1 },
+  off: { label: 'Світла немає', color: '#d9534f', bar: '#d64545', rank: 2 },
 };
 const NO_DATA = { label: 'Немає графіка', color: '#9e9e9e', bar: '#d8d8dc', rank: -1 };
 const HOUR_TO_SLOTS = {
@@ -35,11 +36,33 @@ const state = {
 
 const map = L.map('map', { preferCanvas: true, zoomControl: false }).setView([50.352, 30.955], 14);
 L.control.zoom({ position: 'topright' }).addTo(map);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-  maxZoom: 19,
-  subdomains: 'abcd',
-  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, © <a href="https://carto.com/attributions">CARTO</a>',
-}).addTo(map);
+setupBasemap();
+
+/**
+ * Calm vector basemap from OpenFreeMap (free, no key). Labels go in a separate layer above the
+ * coloured buildings so street names stay readable. Falls back to greyed OSM tiles without WebGL.
+ */
+async function setupBasemap() {
+  const attribution = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>, дані © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+    if (!window.maplibregl || !L.maplibreGL || !gl) throw new Error('no WebGL');
+    const style = await (await fetch('https://tiles.openfreemap.org/styles/positron')).json();
+    const uk = ['coalesce', ['get', 'name:uk'], ['get', 'name']];
+    // Ukrainian names only (the style shows Latin and local names); road number shields keep their ref.
+    for (const l of style.layers) if (l.type === 'symbol' && /"name/.test(JSON.stringify(l.layout?.['text-field'] || ''))) l.layout['text-field'] = uk;
+    map.createPane('labels');
+    map.getPane('labels').style.zIndex = 450;
+    map.getPane('labels').style.pointerEvents = 'none';
+    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type !== 'symbol') }, attribution, interactive: false }).addTo(map);
+    L.maplibreGL({ style: { ...style, layers: style.layers.filter((l) => l.type === 'symbol') }, pane: 'labels', interactive: false }).addTo(map);
+  } catch (e) {
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, className: 'muted-tiles',
+      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(map);
+  }
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -163,20 +186,36 @@ function isVisible(f) {
   return !state.solo || f.properties.g.includes(state.solo);
 }
 
+/** A darker shade of a colour, for building outlines. */
+function darken(hex, k = 0.3) {
+  const n = parseInt(hex.slice(1), 16);
+  return `#${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v * (1 - k)).toString(16).padStart(2, '0')).join('')}`;
+}
+
+// Lines, dots and outlines grow with zoom: thin and quiet over the whole town, clear up close.
 function styleFor(f) {
+  const z = map.getZoom();
   const vis = isVisible(f);
+  const col = featureColor(f);
   if (f.properties.q === 'street') {
-    return { color: featureColor(f), weight: 5, opacity: vis ? 0.7 : 0.06, dashArray: '7 6', lineCap: 'butt' };
+    const weight = z <= 13 ? 1.5 : z === 14 ? 2.5 : z === 15 ? 3.5 : 5;
+    return { color: col, weight, opacity: vis ? (z <= 14 ? 0.6 : 0.75) : 0.05, dashArray: null, lineCap: 'round', lineJoin: 'round' };
   }
   const approx = f.properties.q !== 'exact';
+  if (f.geometry.type === 'Point') {
+    return {
+      radius: z <= 13 ? 2 : z === 14 ? 3 : z === 15 ? 4 : z === 16 ? 5 : 6,
+      color: '#fff', weight: z <= 14 ? 0.5 : 1, dashArray: null,
+      fillColor: col, fillOpacity: vis ? 0.9 : 0.04, opacity: vis ? 0.9 : 0.05,
+    };
+  }
   return {
-    radius: 5,
-    color: approx ? '#666' : '#333',
-    weight: approx ? 1 : 0.6,
-    dashArray: approx ? '3 2' : null,
-    fillColor: featureColor(f),
-    fillOpacity: vis ? 0.85 : 0.05,
-    opacity: vis ? 0.8 : 0.08,
+    color: darken(col),
+    weight: z >= 17 ? 1 : 0.5,
+    dashArray: approx && z >= 16 ? '3 2' : null,
+    fillColor: col,
+    fillOpacity: vis ? (approx ? 0.7 : 0.85) : 0.04,
+    opacity: vis ? 0.9 : 0.05,
   };
 }
 
@@ -853,6 +892,7 @@ function refresh() { restyle(); renderCards(); }
     },
   }).addTo(map);
   restyle();
+  map.on('zoomend', restyle);
   renderStatus();
 
   // Open a shared link (#street|house), else the saved address.

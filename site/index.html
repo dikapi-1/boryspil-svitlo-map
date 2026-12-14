@@ -8,6 +8,7 @@
   <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffc928'/%3E%3Cpath d='M18 3 7 18h7l-2 11 11-15h-7z' fill='%231d1d1f'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -38,8 +39,8 @@
   <aside id="sheet" class="peek" aria-label="Інформація">
     <button type="button" id="handle" aria-label="Розгорнути або згорнути панель"><span></span></button>
     <div id="sheet-body">
-      <div id="notice" hidden></div>
       <section id="cards"><div class="loading">Завантаження даних…</div></section>
+      <div id="notice" hidden></div>
 
       <section id="legend-box">
         <div class="section-head">
@@ -76,6 +77,8 @@
   </aside>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/dist/leaflet-maplibre-gl.js" crossorigin=""></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
 </body>
