@@ -62,7 +62,12 @@ jobs:
           git add data site/data
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Оновлення даних $(TZ=Europe/Kyiv date '+%Y-%m-%d %H:%M')"
-          git push
+          # Someone may have merged a PR while this run was collecting: put the data commit on top.
+          for i in 1 2 3; do
+            git pull --rebase -X theirs origin main && git push && exit 0
+            sleep 5
+          done
+          exit 1
 
       # A push made with GITHUB_TOKEN does not start other workflows, so start the deploy explicitly.
       - name: Deploy site
