@@ -130,7 +130,7 @@ function hoursBar(group) {
     + (d.kind === 'preset' ? '<div class="approx">Тижневий шаблон (фактичного графіка на сьогодні ще немає)</div>' : '');
 }
 
-function describe(addr, groups, q) {
+function describe(addr, groups, q, center) {
   const ns = nowState(groups);
   const list = String(addr).split('; ');
   const shown = list.length > 4 ? `${list.slice(0, 4).join('; ')} та ще ${list.length - 4}` : addr;
@@ -139,7 +139,17 @@ function describe(addr, groups, q) {
   html += `<div>Зараз за графіком: <b style="color:${ns.color}">${ns.label}</b></div>`;
   for (const g of groups) html += `<div style="margin-top:6px">Черга ${g} сьогодні:</div>${hoursBar(g)}`;
   if (q && q !== 'exact') html += '<div class="approx" style="margin-top:6px">Розташування на карті приблизне.</div>';
+  if (center) html += osmHelp(center, q !== 'exact');
   return html;
+}
+
+/** Link to the OpenStreetMap editor at this spot: residents can add the building's address there. */
+function osmHelp(ll, ask) {
+  const url = `https://www.openstreetmap.org/edit#map=19/${ll.lat.toFixed(6)}/${ll.lng.toFixed(6)}`;
+  const text = ask
+    ? 'Знаєте, де саме цей будинок? Додайте йому адресу в OpenStreetMap (з власних знань, не з інших карт), і за добу він стане на карті точно.'
+    : 'Помилка в адресі? Виправте її в OpenStreetMap.';
+  return `<div class="osm-help"><a href="${url}" target="_blank" rel="noopener">${text}</a></div>`;
 }
 
 function streetHouses(f) {
@@ -156,7 +166,8 @@ function describeStreet(f) {
   }).join('');
   return `<div class="popup-addr">${escapeHtml(f.properties.a)}</div>
     <div class="approx">Точне місце цих будинків на карті невідоме. Черги за номерами будинків:</div>
-    <table class="houses">${rows}</table>`;
+    <table class="houses">${rows}</table>
+    ${osmHelp(f.__center, true)}`;
 }
 
 function escapeHtml(s) {
@@ -354,7 +365,10 @@ function renderStatus(meta) {
   state.layer = L.geoJSON(geo, {
     style: styleFor,
     pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 5 }),
-    onEachFeature: (f, l) => l.bindPopup(() => (f.properties.q === 'street' ? describeStreet(f) : describe(f.properties.a, f.properties.g, f.properties.q)), { maxHeight: 320 }),
+    onEachFeature: (f, l) => {
+      f.__center = l.getBounds ? l.getBounds().getCenter() : l.getLatLng();
+      l.bindPopup(() => (f.properties.q === 'street' ? describeStreet(f) : describe(f.properties.a, f.properties.g, f.properties.q, f.__center)), { maxHeight: 320 });
+    },
   }).addTo(map);
   restyle();
   renderStatus(meta);

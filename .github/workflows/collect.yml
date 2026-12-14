@@ -2,7 +2,10 @@ name: Collect data
 
 on:
   schedule:
-    - cron: '17 2 * * *'   # every day at ~04:17 Kyiv time
+    # GitHub sometimes delays or skips scheduled runs, so there are two. If both run,
+    # the second simply collects again and commits only if something changed.
+    - cron: '17 2 * * *'   # ~04:17 Kyiv time (winter)
+    - cron: '43 4 * * *'   # ~06:43 Kyiv time, backup
   workflow_dispatch:
     inputs:
       refresh_osm:
@@ -37,10 +40,9 @@ jobs:
         if: github.event.inputs.refresh_osm == 'true' || hashFiles('data/osm.json') == ''
         run: npm run osm
         continue-on-error: true
-      - name: Refresh OSM buildings on Mondays
+      - name: Refresh OSM buildings (daily, keeps the old file on failure)
         if: github.event_name == 'schedule' && hashFiles('data/osm.json') != ''
-        run: |
-          if [ "$(date -u +%u)" = "1" ]; then npm run osm || echo "OSM refresh failed, keeping old file"; fi
+        run: npm run osm || echo "OSM refresh failed, keeping old file"
 
       - name: Build map layer
         if: hashFiles('data/osm.json') != ''
