@@ -516,6 +516,7 @@ function placeCard(sel) {
     ${sel.kind === 'group' ? '' : badges(groups)}
     <div data-peek-end>${out ? outageBlock(out) : ''}${groups.length ? statusBlocks(groups, outageActive(out)) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
     ${groups.length ? schedulePart(groups) : ''}
+    ${residentsBlock(sel)}
     ${groups.length ? liveNotes(groups) : ''}
     ${notes}
     ${actions ? `<div class="actions">${actions}</div>` : ''}
@@ -598,6 +599,8 @@ $('cards').addEventListener('click', (e) => {
     }
     case 'zoom': if (sel.ll) { map.setView(sel.ll, 18); if (MOBILE.matches) closeSheet(); } break;
     case 'share': share(sel); break;
+    case 'rep-on': sendReport(sel, 'on'); break;
+    case 'rep-off': sendReport(sel, 'off'); break;
     default:
   }
 });
@@ -747,9 +750,17 @@ function renderLegend() {
     el.innerHTML = rows.map((s) => `<div class="srow" style="--sc:${s.color}"><i></i>${s.label}</div>`).join('')
       + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}${state.outages.size ? ', а також відключення, про які ДТЕК повідомляє за адресами' : ''}.</span></div>`;
   }
+  el.insertAdjacentHTML('beforeend', reportsLegend());
 }
 
+$('legend').addEventListener('change', (e) => {
+  if (!e.target.matches('[data-reports]')) return;
+  reports.show = e.target.checked;
+  try { localStorage.setItem(SHOW_REPORTS_KEY, reports.show ? '1' : '0'); } catch (err) { /* private mode */ }
+  drawReports();
+});
 $('legend').addEventListener('click', (e) => {
+  if (e.target.closest('label')) return;
   if (e.target.closest('[data-all]')) { state.solo = null; restyle(); return; }
   const it = e.target.closest('.litem');
   if (!it) return;
@@ -1028,6 +1039,165 @@ function layoutTop() {
 }
 window.addEventListener('resize', () => { layoutTop(); updatePeek(); });
 
+/* ---------- residents' reports: "is there power now?" ---------- */
+
+// Reports go to a small free Cloudflare Worker (see worker/). No account, no personal data:
+// the browser keeps a random device id, the server keeps only salted hashes for 3 hours.
+const REPORTS_URL = String((window.SVITLO_CONFIG || {}).REPORTS_URL || '').replace(/\/$/, '');
+const DEV_KEY = 'svitlo.dev', VOTES_KEY = 'svitlo.votes', SHOW_REPORTS_KEY = 'svitlo.reports';
+const reports = { byAddr: new Map(), groups: {}, windowMin: 120, loaded: false, layer: null, pos: new Map(), busy: false, show: true };
+try { reports.show = localStorage.getItem(SHOW_REPORTS_KEY) !== '0'; } catch (e) { /* private mode */ }
+
+function deviceId() {
+  const make = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`);
+  try {
+    let d = localStorage.getItem(DEV_KEY);
+    if (!d) { d = make(); localStorage.setItem(DEV_KEY, d); }
+    return d;
+  } catch (e) {
+    reports.dev = reports.dev || make();
+    return reports.dev;
+  }
+}
+
+/** This device's own recent votes, to show which button was pressed. */
+function myVotes() {
+  try { return JSON.parse(localStorage.getItem(VOTES_KEY)) || {}; } catch (e) { return {}; }
+}
+function saveVote(key, status) {
+  const v = myVotes();
+  const old = Date.now() - reports.windowMin * 60000;
+  for (const k of Object.keys(v)) if (v[k].t < old) delete v[k];
+  v[key] = { s: status, t: Date.now() };
+  try { localStorage.setItem(VOTES_KEY, JSON.stringify(v)); } catch (e) { /* private mode */ }
+}
+function myVote(key) {
+  const v = myVotes()[key];
+  return v && v.t > Date.now() - reports.windowMin * 60000 ? v.s : null;
+}
+
+async function loadReports(fresh = false) {
+  if (!REPORTS_URL) return;
+  try {
+    const r = await fetch(`${REPORTS_URL}/reports`, fresh ? { cache: 'no-cache' } : {});
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    reports.byAddr = new Map((j.addresses || []).map((a) => [`${a.s}|${a.h}`, a]));
+    reports.groups = j.groups || {};
+    reports.windowMin = j.windowMin || 120;
+    reports.loaded = true;
+    reports.error = false;
+  } catch (e) {
+    reports.error = true;
+  }
+  drawReports();
+  renderLegend();
+  if (state.sel && (state.sel.kind === 'addr' || state.sel.kind === 'group')) renderCards();
+}
+
+/** Where an address's report goes on the map: its building, or the middle of its street segment. */
+function reportPos(street, house) {
+  const key = `${street}|${house}`;
+  if (!reports.pos.has(key)) {
+    const { found, onStreet } = findOnMap(street, house);
+    reports.pos.set(key, found ? found.feature.__center : onStreet ? onStreet.feature.__center : null);
+  }
+  return reports.pos.get(key);
+}
+
+function drawReports() {
+  if (!state.layer) return;
+  if (!reports.layer) reports.layer = L.layerGroup().addTo(map);
+  reports.layer.clearLayers();
+  if (!reports.show || map.getZoom() < 13) return;
+  for (const a of reports.byAddr.values()) {
+    const ll = reportPos(a.s, a.h);
+    if (!ll) continue;
+    const n = a.on + a.off;
+    const age = (Date.now() - new Date(a.last)) / 60000;
+    const html = `<div class="rp ${a.lastStatus}${age > 60 ? ' old' : ''}">${a.lastStatus === 'on' ? '💡' : '✕'}${n > 1 ? `<b>${n}</b>` : ''}</div>`;
+    const m = L.marker(ll, {
+      icon: L.divIcon({ className: '', html, iconSize: [24, 24], iconAnchor: [12, -2] }),
+      keyboard: false, title: `${a.s}, ${a.h}: ${a.lastStatus === 'on' ? 'є світло' : 'немає світла'}, ${ago(a.last)}`,
+    });
+    m.on('click', () => { selectAddress(a.s, a.h, { pan: false }); openSheet(); });
+    reports.layer.addLayer(m);
+  }
+}
+
+const countWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'відмітка' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'відмітки' : 'відміток');
+
+function reportLine(x) {
+  const n = x.on + x.off;
+  return `<b>${x.lastStatus === 'on' ? 'є світло' : 'немає світла'}</b> (${ago(x.last)})${n > 1 ? `; усього ${n} ${countWord(n)}: є ${x.on}, немає ${x.off}` : ''}`;
+}
+
+/** Card block: what residents report, and the two buttons. */
+function residentsBlock(sel) {
+  if (!REPORTS_URL) return '';
+  const hours = Math.round(reports.windowMin / 60);
+  const a = sel.street ? reports.byAddr.get(`${sel.street}|${sel.house}`) : null;
+  // A group line is worth showing only when other houses of the group have reports too.
+  const groupLines = sel.groups.filter((g) => reports.groups[g] && (!a || reports.groups[g].on + reports.groups[g].off > a.on + a.off))
+    .map((g) => `<div class="res-line">Черга ${g} загалом: ${reportLine(reports.groups[g])}</div>`).join('');
+  if (sel.kind === 'group') {
+    return `<div class="residents"><div class="res-head">Що кажуть мешканці</div>
+      ${groupLines || `<div class="res-line">За ${hours} год відміток від мешканців цієї черги немає.</div>`}</div>`;
+  }
+  if (sel.kind !== 'addr' || !sel.street || !sel.groups.length) return '';
+  const key = `${sel.street}|${sel.house}`;
+  const mine = myVote(key);
+  const here = a ? `<div class="res-line res-main ${a.lastStatus}">Цей будинок: ${reportLine(a)}</div>`
+    : `<div class="res-line">${reports.error ? 'Не вдалося завантажити відмітки.' : `Для цього будинку за ${hours} год відміток немає.`}</div>`;
+  return `<div class="residents">
+    <div class="res-head">Чи є світло зараз? <span>відмітки мешканців</span></div>
+    ${here}${groupLines}
+    <div class="res-btns">
+      <button type="button" class="rbtn on${mine === 'on' ? ' mine' : ''}" data-act="rep-on" ${reports.busy ? 'disabled' : ''}>💡 Є світло</button>
+      <button type="button" class="rbtn off${mine === 'off' ? ' mine' : ''}" data-act="rep-off" ${reports.busy ? 'disabled' : ''}>✕ Немає світла</button>
+    </div>
+    <div class="small">${mine ? 'Ваша відмітка врахована. Світло змінилося? Натисніть іншу кнопку.' : 'Ви за цією адресою? Позначте, чи є у вас світло просто зараз.'}
+      Відмітки видно всім ${hours} год, без реєстрації й особистих даних.</div>
+  </div>`;
+}
+
+async function sendReport(sel, status) {
+  if (reports.busy || !sel?.street) return;
+  reports.busy = true;
+  renderCards();
+  try {
+    const r = await fetch(`${REPORTS_URL}/report`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ street: sel.street, house: sel.house, status, device: deviceId() }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) toast(j.error || 'Не вдалося надіслати відмітку');
+    else {
+      const key = `${sel.street}|${sel.house}`;
+      saveVote(key, status);
+      if (j.address) reports.byAddr.set(key, j.address);
+      toast('Дякуємо! Вашу відмітку видно на карті.');
+    }
+  } catch (e) {
+    toast('Немає зв\'язку із сервером відміток, спробуйте ще раз');
+  }
+  reports.busy = false;
+  drawReports();
+  renderCards();
+  setTimeout(() => loadReports(true), 1500);
+}
+
+function reportsLegend() {
+  if (!REPORTS_URL) return '';
+  const list = [...reports.byAddr.values()];
+  const on = list.filter((a) => a.lastStatus === 'on').length, off = list.length - on;
+  const hours = Math.round(reports.windowMin / 60);
+  const stat = !reports.loaded ? (reports.error ? 'не вдалося завантажити' : 'завантаження…')
+    : list.length ? `💡 є світло: ${on}, ✕ немає: ${off} ${on + off === 1 ? 'будинок' : 'будинків'}` : 'поки немає';
+  return `<label class="rtoggle"><input type="checkbox" data-reports ${reports.show ? 'checked' : ''}>
+    <span>Відмітки мешканців за ${hours} год: ${stat}</span></label>`;
+}
+
 /* ---------- loading ---------- */
 
 /** Live data (see LIVE_URL); sets state.live and the outage index. Returns its schedule, or null. */
@@ -1098,7 +1268,7 @@ function refresh() { restyle(); renderCards(); renderNews(); }
     },
   }).addTo(map);
   restyle();
-  map.on('zoomend', restyle);
+  map.on('zoomend', () => { restyle(); drawReports(); });
   renderStatus();
 
   // Open a shared link (#street|house), else the saved address.
@@ -1111,5 +1281,8 @@ function refresh() { restyle(); renderCards(); renderNews(); }
 
   // Keep "now" colours and countdowns fresh, and reload the schedule every 15 minutes.
   setInterval(refresh, 60 * 1000);
+  loadReports();
+  setInterval(() => { if (!document.hidden) loadReports(); else drawReports(); }, 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadReports(); });
   setInterval(async () => { const s = await loadSchedule(); if (s) { state.schedule = s; refresh(); renderStatus(); } }, 15 * 60 * 1000);
 })();

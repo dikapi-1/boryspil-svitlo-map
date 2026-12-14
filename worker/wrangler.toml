@@ -1,0 +1,19 @@
+# Cloudflare Worker that takes residents' "is there power now?" reports.
+# Deployed by .github/workflows/worker.yml (Workers Free plan; storage is a SQLite Durable Object).
+name = "svitlo-reports"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "REPORTS"
+class_name = "Reports"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Reports"]
+
+[vars]
+# Pages that may send reports (CORS). Local previews on localhost are allowed too.
+ALLOWED_ORIGINS = "https://dikapi-1.github.io"
+GROUPS_URL = "https://raw.githubusercontent.com/dikapi-1/boryspil-svitlo-map/main/site/data/groups.json"
