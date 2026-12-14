@@ -236,6 +236,20 @@ h1, h2, h3 { margin: 0; }
 #mode-float { display: none; }
 .stale { background: #fff4d6; color: #6b4b00; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
 
+/* residents' comments from Telegram */
+#news .comments { margin-top: 12px; }
+.cgroups { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.cg { font-size: 12px; border-radius: 6px; padding: 1px 6px; background: #ececf0; font-variant-numeric: tabular-nums; }
+.cg.off { background: #fdecec; }
+.cg.on { background: #e9f6ec; }
+.clist { list-style: none; padding: 0 !important; margin: 6px 0 0 !important; }
+.clist li { margin: 4px 0; font-size: 13px; }
+.clist .meta { color: var(--muted); font-size: 12px; }
+.cstate { display: inline-block; font-size: 11px; font-weight: 600; border-radius: 5px; padding: 0 5px; }
+.cstate.cs-off, #news .clist .cstate.cs-off { background: #d64545; color: #fff; }
+.cstate.cs-on, #news .clist .cstate.cs-on { background: #2e9e4f; color: #fff; }
+.live-note.comments { background: #f4f1fb; }
+
 /* ---------- phones: full-screen map, floating search, bottom sheet ---------- */
 @media (max-width: 760px) {
   #mode-float {
@@ -365,3 +379,7 @@ details.stats summary span { font-weight: 400; color: var(--muted); font-size: 1
 [data-theme=dark] .maplibregl-ctrl-attrib-button { filter: invert(1); }
 [data-theme=dark] .stat .bar { background: #2a2d35; }
 [data-theme=dark] .stat .bar.nodata { background: repeating-linear-gradient(135deg, #2a2d35 0 4px, #23262e 4px 8px); }
+[data-theme=dark] .cg { background: #2a2d35; }
+[data-theme=dark] .cg.off { background: #3a1d1c; }
+[data-theme=dark] .cg.on { background: #18301f; }
+[data-theme=dark] .live-note.comments { background: #262236; }
