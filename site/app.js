@@ -1193,7 +1193,7 @@ function reportsLegend() {
   const on = list.filter((a) => a.lastStatus === 'on').length, off = list.length - on;
   const hours = Math.round(reports.windowMin / 60);
   const stat = !reports.loaded ? (reports.error ? 'не вдалося завантажити' : 'завантаження…')
-    : list.length ? `💡 є світло: ${on}, ✕ немає: ${off} ${on + off === 1 ? 'будинок' : 'будинків'}` : 'поки немає';
+    : list.length ? `будинків з відмітками ${list.length} (💡 є світло: ${on}, ✕ немає: ${off})` : 'поки немає';
   return `<label class="rtoggle"><input type="checkbox" data-reports ${reports.show ? 'checked' : ''}>
     <span>Відмітки мешканців за ${hours} год: ${stat}</span></label>`;
 }
