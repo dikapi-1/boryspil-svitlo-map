@@ -51,6 +51,14 @@ for (const [name, q] of Object.entries(QUERIES)) {
   elements.push(...data.elements);
 }
 const data = { elements };
+// Floors for 3D buildings on the site: building:levels, else height in metres / 3.
+function levels(t) {
+  const l = parseFloat(t['building:levels']);
+  if (l > 0 && l < 60) return { l: Math.round(l) };
+  const h = parseFloat(t.height);
+  if (h > 0 && h < 200) return { l: Math.max(1, Math.round(h / 3)) };
+  return {};
+}
 const out = { updated: new Date().toISOString(), buildings: [], addrNodes: [], streets: [] };
 for (const e of data.elements) {
   if (e.type === 'way' && e.tags?.building && e.geometry) {
@@ -58,6 +66,7 @@ for (const e of data.elements) {
       id: e.id,
       s: e.tags['addr:street'] || null,
       h: e.tags['addr:housenumber'] || null,
+      ...levels(e.tags),
       g: e.geometry.map((p) => [r6(p.lat), r6(p.lon)]),
     });
   } else if (e.type === 'way' && e.tags?.highway && e.geometry) {
