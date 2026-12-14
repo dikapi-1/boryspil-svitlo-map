@@ -7,6 +7,8 @@
  *   taken from the cache first. Only places the user has looked at are kept (up to MAX_TILES tiles).
  * - Everything else (resident reports, Visicom address search) is not touched: Visicom's terms
  *   do not allow storing its results.
+ * - Push messages from the reports worker (worker/src/push.js) become notifications before an
+ *   outage, also when the site is closed.
  */
 'use strict';
 
@@ -17,8 +19,9 @@ const MAX_TILES = 1500;
 const NET_TIMEOUT = 7000;
 
 const PRECACHE = [
-  './', 'style.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png',
+  './', 'style.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon.svg',
   'data/map.geojson', 'data/zones.geojson', 'data/groups.json', 'data/meta.json', 'data/schedule.json', 'data/history.json',
+  'https://raw.githubusercontent.com/dikapi-1/boryspil-svitlo-map/live-data/live.json',
   'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js',
   'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css',
 ];
@@ -126,3 +129,39 @@ async function trim(cache) {
     trimming = false;
   }
 }
+
+/* ---------- notifications ---------- */
+
+self.addEventListener('push', (event) => {
+  let m = {};
+  try { m = event.data ? event.data.json() : {}; } catch (e) { m = { body: event.data ? event.data.text() : '' }; }
+  event.waitUntil(self.registration.showNotification(m.title || 'Світло Бориспіль', {
+    body: m.body || '',
+    tag: m.tag || 'svitlo',
+    renotify: true,
+    icon: new URL('icons/icon-192.png', scope).href,
+    badge: new URL('icons/icon-192.png', scope).href,
+    lang: 'uk',
+    data: { url: new URL(m.url || './', scope).href },
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = event.notification.data?.url || scope.href;
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) {
+      if (w.url.startsWith(scope.href) && 'focus' in w) return w.focus();
+    }
+    return self.clients.openWindow(url);
+  })());
+});
+
+// The browser replaced the push address (rare): tell the worker the new one.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const w of wins) w.postMessage({ type: 'push-resync' });
+  })());
+});

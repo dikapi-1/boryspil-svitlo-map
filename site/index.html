@@ -5,8 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Світло Бориспіль: черги відключень на карті</title>
   <meta name="description" content="Карта Борисполя: у якій черзі відключень світла кожен будинок, чи є зараз світло за графіком ДТЕК і коли наступне відключення.">
-  <meta name="theme-color" content="#ffffff">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffc928'/%3E%3Cpath d='M18 3 7 18h7l-2 11 11-15h-7z' fill='%231d1d1f'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121419" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Світло">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="">
   <link rel="stylesheet" href="style.css">
   <script>try{var t=localStorage.getItem('svitlo.theme');if(t==='dark'||(!t||t==='auto')&&matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.dataset.theme='dark'}catch(e){}</script>
@@ -42,10 +49,13 @@
     <button type="button" data-mode="now" role="tab" aria-selected="false">Світло зараз</button>
   </div>
 
+  <div id="offline" hidden>Немає інтернету. Показано збережені дані</div>
+
   <aside id="sheet" class="peek" aria-label="Інформація">
     <button type="button" id="handle" aria-label="Розгорнути або згорнути панель"><span></span></button>
     <div id="sheet-body">
       <section id="cards"><div class="loading">Завантаження даних…</div></section>
+      <section id="install" hidden></section>
       <div id="notice" hidden></div>
       <section id="news" hidden></section>
 

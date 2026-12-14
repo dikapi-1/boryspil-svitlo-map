@@ -869,6 +869,7 @@ function placeCard(sel) {
     ${groups.length ? schedulePart(groups) : ''}
     ${groups.length ? statsPart(groups) : ''}
     ${residentsBlock(sel)}
+    ${notifyBlock(sel)}
     ${groups.length ? liveNotes(groups) : ''}
     ${notes}
     ${actions ? `<div class="actions">${actions}</div>` : ''}
@@ -965,8 +966,9 @@ $('cards').addEventListener('click', (e) => {
     case 'save':
       saveMy(sel.kind === 'group' ? { kind: 'group', group: sel.group } : { kind: 'addr', street: sel.street, house: sel.house });
       toast('Збережено. Наступного разу сайт одразу покаже цей графік.');
-      renderCards(); break;
-    case 'unsave': saveMy(null); renderCards(); break;
+      renderCards(); renderInstall(); pushSync(); break;
+    case 'unsave': saveMy(null); renderCards(); pushSync(); break;
+    case 'push-on': case 'push-off': case 'push-test': case 'push-lead': notifyAction(b.dataset.act, b, sel); break;
     case 'open-my': {
       const my = state.my;
       if (my.kind === 'addr') selectAddress(my.street, my.house); else select(selFromMy(my));
@@ -1753,6 +1755,193 @@ function realBlock(rs, groups) {
     <div class="status-sub">${rs.url ? `<a href="${escapeHtml(rs.url)}" target="_blank" rel="noopener">${rs.sub}</a>` : rs.sub}, ${ago(rs.at)}. ${planText}</div></div></div>`;
 }
 
+/* ---------- app on the phone: install, offline, notifications before an outage ---------- */
+
+// The site works as an app: icon on the home screen, opens without internet with the last saved
+// data (sw.js), and can warn 15/30/60 minutes before an outage at "my" address. Notifications come
+// through the browser's own push service from the reports worker (worker/src/push.js), so they
+// arrive also when the site is closed. On iPhone and iPad this works only from the home screen icon.
+const PUSH_KEY = 'svitlo.push', INSTALL_KEY = 'svitlo.install';
+const ua = navigator.userAgent;
+const IOS = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const STANDALONE = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const PUSH_OK = !!REPORTS_URL && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const app = { reg: null, prompt: null, push: (() => { try { return JSON.parse(localStorage.getItem(PUSH_KEY)) || null; } catch (e) { return null; } })(), busy: false };
+
+const swReady = ('serviceWorker' in navigator && location.protocol !== 'file:')
+  ? navigator.serviceWorker.register('sw.js').then((r) => { app.reg = r; return navigator.serviceWorker.ready; }).catch(() => null)
+  : Promise.resolve(null);
+
+function savePush(v) {
+  app.push = v;
+  try { v ? localStorage.setItem(PUSH_KEY, JSON.stringify(v)) : localStorage.removeItem(PUSH_KEY); } catch (e) { /* private mode */ }
+}
+
+async function pushApi(op, body) {
+  const r = await fetch(`${REPORTS_URL}/push/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Помилка сервера (${r.status})`);
+  return j;
+}
+
+/** Groups notifications should follow: the saved address or group. */
+const myGroups = () => (selFromMy(state.my)?.groups || []).slice(0, 3);
+
+async function pushSubscribe(lead) {
+  const groups = myGroups();
+  if (!groups.length) throw new Error('Спершу збережіть адресу або чергу');
+  const reg = await swReady;
+  if (!reg) throw new Error('Браузер не дозволив запустити фонову частину сайту');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const { key } = await (await fetch(`${REPORTS_URL}/push/key`)).json();
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  }
+  await pushApi('subscribe', { subscription: sub.toJSON(), groups, lead });
+  savePush({ endpoint: sub.endpoint, groups, lead });
+}
+
+async function pushOff() {
+  const reg = await swReady;
+  const sub = reg && await reg.pushManager.getSubscription();
+  const endpoint = sub?.endpoint || app.push?.endpoint;
+  savePush(null);
+  if (endpoint) pushApi('unsubscribe', { endpoint }).catch(() => {});
+  if (sub) await sub.unsubscribe().catch(() => {});
+}
+
+/** Keeps the server in step: new "my" address, a group DTEK changed, a new push address. */
+async function pushSync() {
+  if (!app.push || !PUSH_OK) return;
+  if (Notification.permission !== 'granted' || !myGroups().length) { await pushOff(); renderCards(); return; }
+  const reg = await swReady;
+  const sub = reg && await reg.pushManager.getSubscription();
+  if (sub && sub.endpoint === app.push.endpoint && myGroups().join() === app.push.groups.join()) return;
+  try { await pushSubscribe(app.push.lead); } catch (e) { /* next visit */ }
+  renderCards();
+}
+
+/** Card block for the shown address or group. */
+function notifyBlock(sel) {
+  if (!REPORTS_URL || !sel.groups?.length || !['addr', 'group'].includes(sel.kind) || (sel.kind === 'addr' && !sel.street)) return '';
+  const isMy = sameAs(sel, state.my);
+  const on = app.push && isMy;
+  if (app.push && !isMy) return ''; // notifications already follow another address
+  const head = '<div class="nt-head">🔔 Попередити перед вимкненням</div>';
+  let inner;
+  if (IOS && !STANDALONE) {
+    inner = `<div class="small">На iPhone сповіщення працюють лише із застосунку. Натисніть «Поділитися» <span class="ios-share" aria-hidden="true"></span> у Safari,
+      потім «На початковий екран», відкрийте «Світло» з іконки й увімкніть сповіщення там.</div>`;
+  } else if (!PUSH_OK) {
+    inner = '<div class="small">Цей браузер не вміє показувати сповіщення від сайтів. Спробуйте Chrome, Edge, Firefox або Safari.</div>';
+  } else if (Notification.permission === 'denied') {
+    inner = '<div class="small">Сповіщення для цього сайту заборонені в налаштуваннях браузера. Дозвольте їх там і оновіть сторінку.</div>';
+  } else {
+    const lead = app.push?.lead || app.leadPick || 30;
+    const seg = `<div class="seg nt-lead" role="radiogroup" aria-label="За скільки попередити">${[15, 30, 60].map((m) => `<button type="button" data-act="push-lead" data-lead="${m}" role="radio" aria-checked="${m === lead}" class="${m === lead ? 'active' : ''}">${m === 60 ? '1 год' : `${m} хв`}</button>`).join('')}</div>`;
+    inner = on
+      ? `<div class="nt-on">Увімкнено: за ${lead === 60 ? '1 год' : `${lead} хв`} до вимкнення ${sel.groups.length > 1 ? 'черг' : 'черги'} ${sel.groups.join(', ')} за графіком ДТЕК.</div>
+        <div class="nt-row">${seg}</div>
+        <div class="actions"><button type="button" class="btn" data-act="push-test" ${app.busy ? 'disabled' : ''}>Перевірити</button><button type="button" class="btn" data-act="push-off" ${app.busy ? 'disabled' : ''}>Вимкнути</button></div>`
+      : `<div class="nt-row"><span class="small" style="margin:0">За скільки:</span>${seg}</div>
+        <div class="actions"><button type="button" class="btn primary" data-act="push-on" ${app.busy ? 'disabled' : ''}>Увімкнути сповіщення</button></div>
+        ${isMy ? '' : `<div class="small">${sel.kind === 'group' ? 'Черга' : 'Адреса'} збережеться як «моя».</div>`}`;
+    inner += `<div class="small">Сповіщення приходять, навіть коли сайт закритий${MOBILE.matches ? '' : ' (на комп’ютері, поки браузер запущений)'}. Лише за графіком: про аварійні відключення наперед не відомо.</div>`;
+  }
+  return `<div class="notify${on ? ' is-on' : ''}">${head}${inner}</div>`;
+}
+
+async function notifyAction(act, b, sel) {
+  if (app.busy) return;
+  if (act === 'push-lead') {
+    const lead = Number(b.dataset.lead);
+    if (!app.push) { app.leadPick = lead; b.parentElement.querySelectorAll('button').forEach((x) => { x.classList.toggle('active', x === b); x.setAttribute('aria-checked', x === b); }); return; }
+    if (lead === app.push.lead) return;
+  }
+  app.busy = true; renderCards();
+  try {
+    if (act === 'push-on' || act === 'push-lead') {
+      if (act === 'push-on' && !sameAs(sel, state.my)) {
+        saveMy(sel.kind === 'group' ? { kind: 'group', group: sel.group } : { kind: 'addr', street: sel.street, house: sel.house });
+      }
+      if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') {
+        throw new Error('Без дозволу на сповіщення попередити не вийде');
+      }
+      await pushSubscribe(act === 'push-lead' ? Number(b.dataset.lead) : (app.leadPick || 30));
+      toast(act === 'push-on' ? 'Готово. Натисніть «Перевірити», щоб отримати пробне сповіщення.' : 'Збережено');
+    } else if (act === 'push-off') {
+      await pushOff();
+      toast('Сповіщення вимкнено');
+    } else if (act === 'push-test') {
+      await pushApi('test', { endpoint: app.push.endpoint });
+      toast('Надіслано. Сповіщення має з’явитися за кілька секунд.');
+    }
+  } catch (e) {
+    toast(e.message && !/fetch/i.test(e.message) ? e.message : 'Немає зв’язку із сервером, спробуйте ще раз');
+  }
+  app.busy = false; renderCards();
+}
+
+/** Card under the address: how to put the site on the home screen. Shown to returning visitors. */
+function renderInstall() {
+  const el = $('install');
+  let dismissed = 0, visits = 0;
+  try {
+    dismissed = Number(localStorage.getItem(INSTALL_KEY)) || 0;
+    visits = Number(localStorage.getItem('svitlo.visits')) || 0;
+  } catch (e) { /* private mode */ }
+  const can = !STANDALONE && (app.prompt || (IOS && MOBILE.matches));
+  const show = can && Date.now() - dismissed > 30 * 86400000 && (state.my || visits >= 2);
+  el.hidden = !show;
+  if (!show) return;
+  el.innerHTML = `<div class="install-card">
+    <img src="icons/icon-192.png" alt="" width="44" height="44">
+    <div class="txt"><b>Світло на екрані телефона</b>
+      <div>${app.prompt ? 'Додайте іконку: сайт відкриватиметься одразу з вашою адресою, навіть без інтернету.'
+        : 'Натисніть «Поділитися» <span class="ios-share" aria-hidden="true"></span> у Safari, потім «На початковий екран».'}</div>
+      <div class="actions">${app.prompt ? '<button type="button" class="btn primary" data-act="install">Встановити</button>' : ''}
+        <button type="button" class="btn" data-act="install-later">Не зараз</button></div>
+    </div></div>`;
+}
+
+$('install').addEventListener('click', async (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'install' && app.prompt) {
+    app.prompt.prompt();
+    const { outcome } = await app.prompt.userChoice.catch(() => ({}));
+    app.prompt = null;
+    if (outcome !== 'accepted') try { localStorage.setItem(INSTALL_KEY, String(Date.now())); } catch (err) { /* private mode */ }
+    renderInstall();
+  } else if (act === 'install-later') {
+    try { localStorage.setItem(INSTALL_KEY, String(Date.now())); } catch (err) { /* private mode */ }
+    renderInstall();
+  }
+});
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); app.prompt = e; renderInstall(); });
+window.addEventListener('appinstalled', () => { app.prompt = null; renderInstall(); toast('Встановлено. Шукайте «Світло» серед застосунків.'); });
+
+function updateOnline() {
+  const off = !navigator.onLine;
+  $('offline').hidden = !off;
+  if (off) {
+    const at = state.live?.updated || state.meta?.groupsUpdated;
+    $('offline').textContent = `Немає інтернету. Показано збережені дані${at ? ` (${ago(at)})` : ''}`;
+  }
+}
+window.addEventListener('online', () => { updateOnline(); loadSchedule().then((s) => { if (s) { state.schedule = s; refresh(); renderStatus(); } }); });
+window.addEventListener('offline', updateOnline);
+
+// The browser bar follows the site's own light/dark choice, not only the system one.
+new MutationObserver(() => {
+  const c = document.documentElement.dataset.theme === 'dark' ? '#121419' : '#ffffff';
+  document.querySelectorAll('meta[name=theme-color]').forEach((m) => { m.content = c; });
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'push-resync' && app.push) { app.push.endpoint = ''; pushSync(); } });
+}
+try { localStorage.setItem('svitlo.visits', String((Number(localStorage.getItem('svitlo.visits')) || 0) + 1)); } catch (e) { /* private mode */ }
+
 /* ---------- loading ---------- */
 
 /** Live data (see LIVE_URL); sets state.live and the outage index. Returns its schedule, or null. */
@@ -1850,6 +2039,7 @@ function refresh() { restyle(); renderCards(); renderNews(); }
   // The attribution starts folded on phones (an "i" button) so it doesn't cover the map.
   if (MOBILE.matches) document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show');
   renderStatus();
+  updateOnline();
 
   // Open a shared link (#street|house), else the saved address.
   let hash = '';
@@ -1859,6 +2049,8 @@ function refresh() { restyle(); renderCards(); renderNews(); }
   else if (state.my?.kind === 'addr' && groupsOf(state.my.street, state.my.house).length) selectAddress(state.my.street, state.my.house, { pan: true });
   else if (state.my?.kind === 'group') select(selFromMy(state.my));
   else renderCards();
+  renderInstall();
+  pushSync();
 
   // Keep "now" colours and countdowns fresh, and reload the schedule every 15 minutes.
   setInterval(refresh, 60 * 1000);
