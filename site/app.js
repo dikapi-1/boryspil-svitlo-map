@@ -1122,7 +1122,8 @@ async function selectAddress(street, house, { feature = null, pan = true } = {})
   const exact = found && found.properties.q === 'exact';
   if (found) {
     sel.ll = found.__center;
-    if (!exact) sel.notes.push('Розташування будинку на карті приблизне.');
+    if (found.properties.sp) sel.notes.push('Номери на цій вулиці розставлено по будинках за порядком, тож це може бути сусідній будинок. Черга на вулиці зазвичай та сама.');
+    else if (!exact) sel.notes.push('Розташування будинку на карті приблизне.');
     if (found.properties.src === 'wm') sel.notes.push('Адресу будинку взято з <a href="https://wikimapia.org" target="_blank" rel="noopener">Wikimapia</a> (CC BY-SA).');
     sel.osm = osmHelp(sel.ll, !exact);
   } else if (onStreet) {
@@ -1142,7 +1143,7 @@ async function selectAddress(street, house, { feature = null, pan = true } = {})
     const geo = await geocode(street, house);
     if (geo && state.sel === sel) {
       sel.ll = geo;
-      sel.notes = sel.notes.filter((n) => !/приблизн|немає на карті|ділянку вулиці/.test(n));
+      sel.notes = sel.notes.filter((n) => !/приблизн|немає на карті|ділянку вулиці|сусідній будинок/.test(n));
       const b = buildingAt(geo);
       sel.notes.push(b && b !== found
         ? 'Точне місце за даними Visicom. На карті цей будинок поки має іншу або приблизну адресу.'

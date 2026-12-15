@@ -40,6 +40,7 @@ for (const v of VILLAGES) {
   }
   const r = matchAddresses(subset(v.name), { streets }, {
     prefix: `${v.dtek}, `,
+    spread: true, // few OSM numbers in villages: put houses onto the outlines along their street
     ...(centre ? { center: [centre.lat, centre.lon] } : {}),
   });
   features.push(...r.features);
@@ -47,8 +48,8 @@ for (const v of VILLAGES) {
   unplaced.push(...r.unplaced);
   villages[v.name] = {
     addresses: r.stats.addresses,
-    onMap: r.stats.exact + r.stats.viaSlash + r.stats.approxBuilding + r.stats.approxPoint + r.stats.onStreet,
-    buildings: r.stats.exact + r.stats.viaSlash + r.stats.approxBuilding,
+    onMap: r.stats.exact + r.stats.viaSlash + r.stats.approxBuilding + r.stats.approxPoint + r.stats.spreadBuilding + r.stats.onStreet,
+    buildings: r.stats.exact + r.stats.viaSlash + r.stats.approxBuilding + r.stats.spreadBuilding,
     ...(centre ? { c: [Math.round(centre.lon * 1e4) / 1e4, Math.round(centre.lat * 1e4) / 1e4] } : {}),
   };
 }
