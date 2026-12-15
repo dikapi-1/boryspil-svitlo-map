@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { b64u, unb64u, cleanSubscription, due, encrypt, newVapidKeys, outages, vapidAuth } from '../worker/src/push.js';
+import { b64u, unb64u, cleanSubscription, due, emergencyDue, encrypt, newVapidKeys, outages, vapidAuth } from '../worker/src/push.js';
 
 const enc = new TextEncoder();
 async function hkdf(salt, ikm, info, len) {
@@ -106,4 +106,51 @@ test('a notification goes out once, inside the chosen lead time', () => {
 test('an outage running past midnight says until when, tomorrow', () => {
   const d = due(schedule, [{ endpoint: 'a', groups: ['1.1'], lead: 30, sent: [] }], at(22, 40));
   assert.equal(d[0].payload.body, 'Черга 1.1: за графіком ДТЕК без світла з 23:00 до завтра 01:30.');
+});
+
+test('a saved house is kept with the subscription, a group has none', async () => {
+  const b = await browserKeys();
+  const base = { subscription: { endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: b.p256dh, auth: b.authB64 } }, groups: ['3.1'], lead: 30 };
+  const c = cleanSubscription({ ...base, street: ' вул. Коцюбинського ', house: '17А' });
+  assert.equal(c.street, 'вул. Коцюбинського');
+  assert.equal(c.house, '17А');
+  assert.equal(cleanSubscription(base).street, null);
+});
+
+test('emergency outage at the house: start, new end time, end', () => {
+  const iso = (ms) => new Date(ms).toISOString();
+  const live = (items, atMs) => ({
+    at: iso(atMs),
+    reasons: ['Аварійні ремонтні роботи', 'Стабілізаційне відключення (Згідно графіку погодинних відключень)'],
+    items,
+  });
+  const emerg = (to) => ({ s: 'вул. Коцюбинського', h: ['1', '17А'], r: 0, from: iso(at(14, 5)), to: iso(to) });
+  const sub = { endpoint: 'a', groups: ['3.1'], lead: 30, street: 'вул. Коцюбинського', house: '17А', sent: [] };
+  const other = { endpoint: 'b', groups: ['3.1'], lead: 30, street: 'вул. Коцюбинського', house: '2', sent: [] };
+  const group = { endpoint: 'c', groups: ['3.1'], lead: 30, sent: [] };
+  const take = (list) => { for (const d of list) sub.sent.unshift(...d.keys); return list; };
+
+  // Scheduled ("згідно графіку") outages are not emergencies.
+  assert.deepEqual(emergencyDue(live([{ ...emerg(at(18)), r: 1 }], at(14, 30)), [sub], at(14, 30)), []);
+  // Old data says nothing about now.
+  assert.deepEqual(emergencyDue(live([emerg(at(18))], at(12)), [sub], at(14, 30)), []);
+
+  let d = take(emergencyDue(live([emerg(at(18))], at(14, 30)), [sub, other, group], at(14, 31)));
+  assert.deepEqual(d.map((x) => x.endpoint), ['a']);
+  assert.equal(d[0].payload.title, '⚠️ Аварійне вимкнення світла');
+  assert.equal(d[0].payload.body, 'вул. Коцюбинського, 17А: аварійні ремонтні роботи з 14:05, орієнтовно до 18:00. Дані ДТЕК.');
+  assert.deepEqual(emergencyDue(live([emerg(at(18))], at(15)), [sub], at(15, 5)), [], 'once');
+
+  d = take(emergencyDue(live([emerg(at(20))], at(15, 30)), [sub], at(15, 35)));
+  assert.equal(d[0].payload.title, 'Аварійне вимкнення триватиме довше');
+  assert.equal(d[0].payload.body, 'вул. Коцюбинського, 17А: ДТЕК тепер очікує світло до 20:00 (було до 18:00).');
+  assert.deepEqual(emergencyDue(live([emerg(at(20))], at(16)), [sub], at(16, 5)), []);
+
+  // Expected end passed but DTEK still lists it: wait.
+  assert.deepEqual(emergencyDue(live([emerg(at(20))], at(20)), [sub], at(20, 10)), []);
+
+  d = take(emergencyDue(live([], at(20, 30)), [sub, other, group], at(20, 35)));
+  assert.deepEqual(d.map((x) => x.endpoint), ['a']);
+  assert.equal(d[0].payload.title, 'Аварійне вимкнення закінчилося');
+  assert.deepEqual(emergencyDue(live([], at(21)), [sub], at(21, 5)), [], 'end once');
 });

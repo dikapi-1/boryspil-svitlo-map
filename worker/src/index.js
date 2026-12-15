@@ -20,7 +20,7 @@
 // without it the check does nothing.
 import { DurableObject } from 'cloudflare:workers';
 import { kickWorkflows } from './kick.js';
-import { cleanSubscription, due, newVapidKeys, send } from './push.js';
+import { cleanSubscription, due, emergencyDue, newVapidKeys, send } from './push.js';
 
 const WINDOW_MIN = 120; // reports shown on the map
 const KEEP_MIN = 180; // reports deleted after this
@@ -113,14 +113,18 @@ export class Reports extends DurableObject {
     this.sql.exec('CREATE INDEX IF NOT EXISTS reports_ts ON reports (ts)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS reports_addr ON reports (street, house)');
     this.sql.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
-    // Push subscriptions: only the push address, its keys, the groups and the lead time. No address
-    // of the house and nothing about the person.
+    // Push subscriptions: only the push address, its keys, the groups, the lead time and, for a saved
+    // house, its street and number (for emergency outages). Nothing about the person.
     this.sql.exec(`CREATE TABLE IF NOT EXISTS subs (
       endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, groups TEXT NOT NULL,
       lead INTEGER NOT NULL, created INTEGER NOT NULL, sent TEXT NOT NULL DEFAULT '[]', tested INTEGER NOT NULL DEFAULT 0)`);
+    for (const col of ['street', 'house']) {
+      try { this.sql.exec(`ALTER TABLE subs ADD COLUMN ${col} TEXT`); } catch (e) { /* already there */ }
+    }
     this.sql.exec('CREATE TABLE IF NOT EXISTS push_queue (id INTEGER PRIMARY KEY, endpoint TEXT NOT NULL, payload TEXT NOT NULL)');
     this.schedule = null;
     this.scheduleAt = 0;
+    this.outages = null;
     this.groups = null;
     this.groupsAt = 0;
     this.cache = null;
@@ -260,7 +264,9 @@ export class Reports extends DurableObject {
       if (Date.now() - sub.tested < 30000) return { status: 429, body: { error: 'Зачекайте пів хвилини' } };
       this.sql.exec('UPDATE subs SET tested = ? WHERE endpoint = ?', Date.now(), sub.endpoint);
       const r = await send(sub, {
-        title: 'Сповіщення працюють', body: `Попередимо за ${sub.lead} хв до вимкнення світла в черзі ${JSON.parse(sub.groups).join(', ')}.`, tag: 'test', url: './',
+        title: 'Сповіщення працюють',
+        body: `Попередимо за ${sub.lead} хв до вимкнення світла в черзі ${JSON.parse(sub.groups).join(', ')}${sub.street ? ' і повідомимо про аварійне вимкнення за адресою' : ''}.`,
+        tag: 'test', url: './',
       }, await this.vapid(), this.env.PUSH_SUBJECT, 300);
       if (r.gone) this.sql.exec('DELETE FROM subs WHERE endpoint = ?', sub.endpoint);
       return r.ok ? { status: 200, body: { ok: true } } : { status: 502, body: { error: `Сервер сповіщень браузера відповів ${r.status}` } };
@@ -271,9 +277,10 @@ export class Reports extends DurableObject {
     if (!exists && this.sql.exec('SELECT COUNT(*) AS n FROM subs').one().n >= MAX_SUBS) {
       return { status: 503, body: { error: 'Забагато підписок, спробуйте пізніше' } };
     }
-    this.sql.exec(`INSERT INTO subs (endpoint, p256dh, auth, groups, lead, created) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, groups = excluded.groups, lead = excluded.lead`,
-    c.endpoint, c.p256dh, c.auth, JSON.stringify(c.groups), c.lead, Date.now());
+    this.sql.exec(`INSERT INTO subs (endpoint, p256dh, auth, groups, lead, created, street, house) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, groups = excluded.groups, lead = excluded.lead,
+        street = excluded.street, house = excluded.house`,
+    c.endpoint, c.p256dh, c.auth, JSON.stringify(c.groups), c.lead, Date.now(), c.street, c.house);
     return { status: 200, body: { ok: true } };
   }
 
@@ -284,6 +291,7 @@ export class Reports extends DurableObject {
       const r = await fetch(`${this.env.LIVE_URL}?t=${Math.floor(Date.now() / 60000)}`);
       if (r.ok) {
         const j = await r.json();
+        this.outages = j.outages || null; // emergency outages by address; emergencyDue checks its age
         if (Date.now() - new Date(j.updated).getTime() < LIVE_MAX_AGE && j.schedule?.fact) {
           this.schedule = j.schedule; this.scheduleAt = Date.now();
           return this.schedule;
@@ -299,20 +307,22 @@ export class Reports extends DurableObject {
 
   /** Every 5 minutes: queue the notifications that are due and send the first batch. */
   async pushTick(now = Date.now()) {
-    const subs = this.sql.exec('SELECT endpoint, groups, lead, sent FROM subs').toArray()
+    const subs = this.sql.exec('SELECT endpoint, groups, lead, sent, street, house FROM subs').toArray()
       .map((s) => ({ ...s, groups: JSON.parse(s.groups), sent: JSON.parse(s.sent) }));
     if (!subs.length) return 'push: no subscriptions';
     const schedule = await this.loadSchedule();
-    if (!schedule) return 'push: no schedule';
-    const list = due(schedule, subs, now);
+    const planned = schedule ? due(schedule, subs, now).map((d) => ({ ...d, keys: [d.key] })) : [];
+    const emergency = emergencyDue(this.outages, subs, now);
     const sentBy = new Map(subs.map((s) => [s.endpoint, s.sent]));
-    for (const d of list) {
+    for (const d of [...planned, ...emergency]) {
       this.sql.exec('INSERT INTO push_queue (endpoint, payload) VALUES (?, ?)', d.endpoint, JSON.stringify(d.payload));
-      this.sql.exec('UPDATE subs SET sent = ? WHERE endpoint = ?', JSON.stringify([d.key, ...sentBy.get(d.endpoint)].slice(0, 8)), d.endpoint);
+      // Newest first; room for a few days of planned outages and the emergency ones among them.
+      sentBy.set(d.endpoint, [...d.keys, ...sentBy.get(d.endpoint)].slice(0, 24));
+      this.sql.exec('UPDATE subs SET sent = ? WHERE endpoint = ?', JSON.stringify(sentBy.get(d.endpoint)), d.endpoint);
     }
     const left = await this.drainPush();
     if (left) await this.ctx.storage.setAlarm(Date.now() + 1000);
-    return `push: ${subs.length} subscriptions, ${list.length} due, ${left} left in queue`;
+    return `push: ${subs.length} subscriptions, ${planned.length} planned${schedule ? '' : ' (no schedule)'}, ${emergency.length} emergency, ${left} left in queue`;
   }
 
   /** Sends up to PUSH_BATCH queued notifications. Returns how many are still queued. */
