@@ -1,7 +1,7 @@
 {
  "groupsUpdated": "2026-12-14T23:04:03.717Z",
  "osmUpdated": "2026-12-15T10:15:59.595Z",
- "built": "2026-12-15T10:46:39.332Z",
+ "built": "2026-12-15T11:36:09.255Z",
  "stats": {
   "addresses": 14316,
   "noGroup": 120,
@@ -102,7 +102,11 @@
    "addresses": 3744,
    "onMap": 0,
    "buildings": 0,
-   "merged": true
+   "merged": true,
+   "c": [
+    31.1731,
+    50.194
+   ]
   },
   "Рогозів": {
    "addresses": 1383,
@@ -135,7 +139,11 @@
    "addresses": 963,
    "onMap": 0,
    "buildings": 0,
-   "merged": true
+   "merged": true,
+   "c": [
+    31.0701,
+    50.3977
+   ]
   },
   "Велика Стариця": {
    "addresses": 408,
@@ -159,7 +167,11 @@
    "addresses": 862,
    "onMap": 0,
    "buildings": 0,
-   "merged": true
+   "merged": true,
+   "c": [
+    31.1524,
+    50.4296
+   ]
   },
   "Перегуди": {
    "addresses": 175,
