@@ -1,25 +1,25 @@
 {
- "groupsUpdated": "2026-12-14T23:04:03.717Z",
- "osmUpdated": "2026-12-15T10:15:59.595Z",
- "built": "2026-12-15T11:36:09.255Z",
+ "groupsUpdated": "2026-12-15T22:12:10.640Z",
+ "osmUpdated": "2026-12-15T22:20:09.696Z",
+ "built": "2026-12-15T22:20:52.454Z",
  "stats": {
-  "addresses": 14316,
-  "noGroup": 120,
+  "addresses": 14251,
+  "noGroup": 2,
   "exact": 1454,
   "viaWikimapia": 613,
-  "viaSlash": 1804,
+  "viaSlash": 1805,
   "approxBuilding": 1847,
   "approxPoint": 1321,
   "spreadBuilding": 0,
-  "onStreet": 7040,
+  "onStreet": 7092,
   "unplaced": 730,
   "streetsTotal": 488,
   "streetsFound": 383
  },
  "villages": {
   "Іванків": {
-   "addresses": 1388,
-   "onMap": 859,
+   "addresses": 1386,
+   "onMap": 891,
    "buildings": 26,
    "c": [
     31.0571,
@@ -27,7 +27,7 @@
    ]
   },
   "Глибоке": {
-   "addresses": 1581,
+   "addresses": 1513,
    "onMap": 988,
    "buildings": 120,
    "c": [
@@ -36,7 +36,7 @@
    ]
   },
   "Городище": {
-   "addresses": 332,
+   "addresses": 331,
    "onMap": 204,
    "buildings": 0,
    "c": [
@@ -45,7 +45,7 @@
    ]
   },
   "Кучаків": {
-   "addresses": 583,
+   "addresses": 584,
    "onMap": 522,
    "buildings": 49,
    "c": [
@@ -63,8 +63,8 @@
    ]
   },
   "Лебедин": {
-   "addresses": 420,
-   "onMap": 290,
+   "addresses": 417,
+   "onMap": 289,
    "buildings": 12,
    "c": [
     31.1486,
@@ -72,7 +72,7 @@
    ]
   },
   "Мала Стариця": {
-   "addresses": 155,
+   "addresses": 153,
    "onMap": 0,
    "buildings": 0,
    "c": [
@@ -81,7 +81,7 @@
    ]
   },
   "Сулимівка": {
-   "addresses": 739,
+   "addresses": 736,
    "onMap": 162,
    "buildings": 91,
    "c": [
@@ -90,7 +90,7 @@
    ]
   },
   "Любарці": {
-   "addresses": 1229,
+   "addresses": 1223,
    "onMap": 812,
    "buildings": 9,
    "c": [
@@ -99,7 +99,7 @@
    ]
   },
   "Тарасівка": {
-   "addresses": 3744,
+   "addresses": 3740,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
@@ -109,7 +109,7 @@
    ]
   },
   "Рогозів": {
-   "addresses": 1383,
+   "addresses": 1374,
    "onMap": 1285,
    "buildings": 281,
    "c": [
@@ -127,16 +127,16 @@
    ]
   },
   "Сеньківка": {
-   "addresses": 674,
-   "onMap": 566,
-   "buildings": 379,
+   "addresses": 617,
+   "onMap": 509,
+   "buildings": 377,
    "c": [
     31.0835,
     50.435
    ]
   },
   "Андріївка": {
-   "addresses": 963,
+   "addresses": 955,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
@@ -146,7 +146,7 @@
    ]
   },
   "Велика Стариця": {
-   "addresses": 408,
+   "addresses": 407,
    "onMap": 345,
    "buildings": 85,
    "c": [
@@ -155,7 +155,7 @@
    ]
   },
   "Горобіївка": {
-   "addresses": 860,
+   "addresses": 856,
    "onMap": 248,
    "buildings": 0,
    "c": [
@@ -164,7 +164,7 @@
    ]
   },
   "Григорівка": {
-   "addresses": 862,
+   "addresses": 852,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
@@ -174,7 +174,7 @@
    ]
   },
   "Перегуди": {
-   "addresses": 175,
+   "addresses": 174,
    "onMap": 96,
    "buildings": 2,
    "c": [
