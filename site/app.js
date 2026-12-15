@@ -705,6 +705,11 @@ function splitVillage(key) {
   const m = /^с\. ([^,]+), (.+)$/.exec(key);
   return m ? { village: m[1], street: m[2] } : { village: null, street: key };
 }
+/** DTEK lists some village houses under the street "вул. -": show that as words. */
+const streetLabel = (s) => s.replace(/, вул\. -$/, ', без назви вулиці');
+/** Village data from meta.json: centre on the map, or merged (DTEK mixes same-named villages). */
+const villageInfo = (key) => { const v = splitVillage(key).village; return v ? { name: v, ...(state.meta?.villages?.[v] || {}) } : null; };
+const MERGED_NOTE = (v) => `ДТЕК об'єднує всі села з назвою ${v} у Київській області в одне, тож ця вулиця може бути в іншому селі. Тому на карті цих адрес немає. Перевірте, що вулиця ваша.`;
 const streetBare = (s) => splitVillage(s).street.replace(/^(вул|пров|просп|бульв|пл|туп|проїзд|мкр|в'їзд|шосе|узвіз|майдан)\.?\s+/i, '');
 function houseCmp(a, b) {
   const na = parseInt(a, 10), nb = parseInt(b, 10);
@@ -1117,7 +1122,8 @@ function findOnMap(street, house) {
 
 async function selectAddress(street, house, { feature = null, pan = true } = {}) {
   const groups = groupsOf(street, house);
-  const sel = { kind: 'addr', street, house, title: `${street}, ${house}`, groups, notes: [] };
+  const sel = { kind: 'addr', street, house, title: `${streetLabel(street)}, ${house}`, groups, notes: [] };
+  const vil = villageInfo(street);
   const { found, onStreet } = feature ? { found: feature, onStreet: null } : findOnMap(street, house);
   const exact = found && found.properties.q === 'exact';
   if (found) {
@@ -1129,8 +1135,10 @@ async function selectAddress(street, house, { feature = null, pan = true } = {})
   } else if (onStreet) {
     sel.notes.push('Точного місця будинку на карті немає, показано ділянку вулиці.');
     sel.osm = osmHelp(onStreet.__center, true);
+  } else if (vil?.merged) {
+    sel.notes.push(MERGED_NOTE(vil.name));
   } else {
-    sel.notes.push('Цього будинку поки немає на карті.');
+    sel.notes.push(vil?.c ? `Цього будинку поки немає на карті, показано село ${vil.name}.` : 'Цього будинку поки немає на карті.');
   }
   select(sel);
   if (found) setSelMarker(sel.ll);
@@ -1138,6 +1146,7 @@ async function selectAddress(street, house, { feature = null, pan = true } = {})
   if (pan) {
     if (found) showOnMap(sel.ll, Math.max(map.getZoom(), 17));
     else if (onStreet) showOnMap(onStreet.__bbox, 17);
+    else if (vil?.c) showOnMap({ lng: vil.c[0], lat: vil.c[1] }, 14);
   }
   if (!exact && !feature) {
     const geo = await geocode(street, house);
@@ -1377,8 +1386,9 @@ function updateSugg() {
     shown.map((h) => ({ street: q.street, house: h })));
     return;
   }
-  const streets = matchStreets(q.tokens);
-  if (!streets.length) { showSugg('<li class="info">Вулицю не знайдено у списку ДТЕК. Спробуйте іншу частину назви.</li>', []); return; }
+  const villages = q.house ? [] : matchVillages(q.tokens);
+  const streets = matchStreets(q.tokens).filter((s) => houseList(s, '').length);
+  if (!streets.length && !villages.length) { showSugg('<li class="info">Вулицю не знайдено у списку ДТЕК. Спробуйте іншу частину назви.</li>', []); return; }
   // "Франка 12" straight to the house when the street is unambiguous.
   if (q.house && streets.length >= 1) {
     const exact = streets.map((s) => ({ s, h: Object.keys(state.groupsData.streets[s]).find((x) => norm(x) === norm(q.house)) })).filter((x) => x.h);
@@ -1388,12 +1398,42 @@ function updateSugg() {
       return;
     }
   }
-  showSugg(streets.map((s, i) => `<li role="option" data-i="${i}">${escapeHtml(s)}<span class="hint">${Object.keys(state.groupsData.streets[s]).length} буд.</span></li>`).join(''),
-    streets.map((s) => ({ street: s })));
+  const vItems = villages.map((v) => ({ village: v }));
+  showSugg(vItems.map((x, i) => {
+    const info = state.meta?.villages?.[x.village] || {};
+    return `<li role="option" data-i="${i}">с. ${escapeHtml(x.village)}<span class="hint">${info.merged && !info.c ? 'лише пошук вулиць' : info.merged ? 'на карті без будинків' : 'показати на карті'}</span></li>`;
+  }).join('') + streets.map((s, i) => `<li role="option" data-i="${i + vItems.length}">${escapeHtml(streetLabel(s))}<span class="hint">${houseList(s, '').length} буд.</span></li>`).join(''),
+    [...vItems, ...streets.map((s) => ({ street: s }))]);
+}
+
+/** Villages of the hromada whose name matches every word typed ("глиб", "мала ст"). */
+function matchVillages(tokens) {
+  if (!tokens.length) return [];
+  const t = tokens.filter((x) => x !== 'с.' && x !== 'с' && x !== 'село');
+  if (!t.length) return [];
+  return Object.keys(state.meta?.villages || {}).filter((v) => {
+    const words = v.toLowerCase().split(/[\s-]+/);
+    return t.every((x) => words.some((w) => w.startsWith(x)));
+  }).sort((a, b) => a.localeCompare(b, 'uk')).slice(0, 3);
+}
+
+function pickVillage(name) {
+  const info = state.meta?.villages?.[name] || {};
+  if (info.c) {
+    showSugg('', []);
+    qEl.blur();
+    showOnMap({ lng: info.c[0], lat: info.c[1] }, 14);
+    toast(info.merged ? `Село ${name}. Будинків на карті немає: ДТЕК об'єднує однойменні села. Знайдіть свою вулицю в пошуку` : `Село ${name}. Введіть вулицю, щоб знайти свій будинок`);
+  } else {
+    toast(info.merged ? `${name}: ДТЕК об'єднує однойменні села, тож на карті цих адрес немає. Знайдіть свою вулицю в пошуку` : `Села ${name} поки немає на карті`);
+  }
+  qEl.value = `${name} `;
+  if (!info.c) { qEl.focus(); updateSugg(); }
 }
 
 function pick(item) {
   if (!item) return;
+  if (item.village) { pickVillage(item.village); return; }
   if (item.house) {
     qEl.value = `${item.street}, ${item.house}`;
     search.street = item.street;

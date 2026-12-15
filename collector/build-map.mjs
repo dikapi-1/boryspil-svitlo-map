@@ -34,8 +34,10 @@ for (const v of VILLAGES) {
   const streets = bySettlement.get(v.dtek);
   if (!streets) continue;
   const centre = (osm.places || []).find((p) => p.name === v.name);
+  const c = centre ? { c: [Math.round(centre.lon * 1e4) / 1e4, Math.round(centre.lat * 1e4) / 1e4] } : {};
   if (v.merged) {
-    villages[v.name] = { addresses: Object.values(streets).reduce((n, h) => n + Object.keys(h).length, 0), onMap: 0, buildings: 0, merged: true };
+    // Not drawn, but the site can still show where the hromada's village is.
+    villages[v.name] = { addresses: Object.values(streets).reduce((n, h) => n + Object.keys(h).length, 0), onMap: 0, buildings: 0, merged: true, ...c };
     continue;
   }
   const r = matchAddresses(subset(v.name), { streets }, {
@@ -50,7 +52,7 @@ for (const v of VILLAGES) {
     addresses: r.stats.addresses,
     onMap: r.stats.exact + r.stats.viaSlash + r.stats.approxBuilding + r.stats.approxPoint + r.stats.spreadBuilding + r.stats.onStreet,
     buildings: r.stats.exact + r.stats.viaSlash + r.stats.approxBuilding + r.stats.spreadBuilding,
-    ...(centre ? { c: [Math.round(centre.lon * 1e4) / 1e4, Math.round(centre.lat * 1e4) / 1e4] } : {}),
+    ...c,
   };
 }
 
