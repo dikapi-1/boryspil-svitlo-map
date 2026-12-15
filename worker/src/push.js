@@ -3,7 +3,9 @@
 // Browsers give the site a push subscription (an address at Google, Mozilla, Apple or Microsoft
 // push servers plus two keys). The worker keeps it with the outage groups and the lead time the
 // person chose, checks the DTEK schedule every 5 minutes and, 15/30/60 minutes before an outage,
-// sends an encrypted message to that address. The browser wakes the site's service worker, which
+// sends an encrypted message to that address. For a saved house address it also tells about
+// emergency (unscheduled) outages that DTEK shows for that house: when one starts, when DTEK moves
+// the expected end, and when it is gone (see emergencyDue). The browser wakes the site's service worker, which
 // shows the notification, also when the site is closed.
 //
 // Standards: VAPID (RFC 8292) to identify the sender, message encryption aes128gcm (RFC 8291).
@@ -42,7 +44,11 @@ export function cleanSubscription(body) {
   if (!groups.length || groups.length > 3) return { error: 'Не вказано чергу' };
   const lead = Number(body.lead);
   if (!LEADS.includes(lead)) return { error: 'Некоректний час попередження' };
-  return { endpoint: url.href, p256dh, auth, groups, lead };
+  // The house, for emergency outages DTEK reports per address. Optional: a saved group has none.
+  const street = String(body.street || '').trim().slice(0, 100);
+  const house = String(body.house || '').trim().slice(0, 30);
+  const addr = street && house ? { street, house } : { street: null, house: null };
+  return { endpoint: url.href, p256dh, auth, groups, lead, ...addr };
 }
 
 /* ---------- schedule ---------- */
@@ -118,6 +124,89 @@ export function due(schedule, subs, now = Date.now()) {
     if ((s.sent || []).includes(key)) continue;
     const off = s.groups.filter((g) => (byGroup.get(g) || []).some((e) => e.start === best.start));
     out.push({ endpoint: s.endpoint, key, payload: message(best, off, now) });
+  }
+  return out;
+}
+
+/* ---------- emergency outages at an address ---------- */
+
+export const isEmergency = (reason) => /аварі|екстрен/i.test(reason) && !/графік/i.test(reason);
+// Live data is collected every 30 minutes. Older data (a missed run) says nothing about "now".
+export const LIVE_FRESH_MS = 75 * 60000;
+
+/** "street house" -> { id, reason, from, to } for emergency outages in live.json `outages`. */
+export function emergencyIndex(live) {
+  const map = new Map();
+  for (const it of live?.items || []) {
+    const reason = live.reasons?.[it.r] || '';
+    if (!isEmergency(reason)) continue;
+    for (const h of it.h) map.set(`${it.s} ${h}`, { id: it.from || 'x', reason, from: it.from, to: it.to });
+  }
+  return map;
+}
+
+const dayTime = (iso, now) => {
+  const t = new Date(iso).getTime();
+  return (KYIV_DAY.format(new Date(t)) === KYIV_DAY.format(new Date(now)) ? '' : KYIV_DAY.format(new Date(t)) > KYIV_DAY.format(new Date(now)) ? 'завтра ' : 'вчора ') + hm(t);
+};
+
+/**
+ * Notifications about emergency outages at the subscribed house. `live`: live.json `outages`
+ * ({ at, reasons, items, stale }). Three kinds, each once per outage (keys kept in `sent`):
+ *  - em:<id>          DTEK shows an emergency outage at the house
+ *  - et:<id>:<to>     DTEK changed when power should be back
+ *  - ee:<id>          the outage is no longer shown (power should be back)
+ * Returns [{ endpoint, keys, payload }].
+ */
+export function emergencyDue(live, subs, now = Date.now()) {
+  if (!live?.at || live.stale || now - new Date(live.at).getTime() > LIVE_FRESH_MS) return [];
+  const idx = emergencyIndex(live);
+  const out = [];
+  for (const s of subs) {
+    if (!s.street || !s.house) continue;
+    const sent = s.sent || [];
+    const addr = `${s.street}, ${s.house}`;
+    const o = idx.get(`${s.street} ${s.house}`);
+    const tag = (id) => `em-${String(id).replace(/[^0-9]/g, '').slice(0, 14)}`;
+    if (o && (!o.to || new Date(o.to).getTime() > now)) {
+      const toKey = `et:${o.id}:${o.to || ''}`;
+      if (!sent.includes(`em:${o.id}`)) {
+        out.push({
+          endpoint: s.endpoint, keys: [`em:${o.id}`, toKey],
+          payload: {
+            title: '⚠️ Аварійне вимкнення світла',
+            body: `${addr}: ${o.reason.toLowerCase()}${o.from ? ` з ${dayTime(o.from, now)}` : ''}${o.to ? `, орієнтовно до ${dayTime(o.to, now)}` : ''}. Дані ДТЕК.`,
+            tag: tag(o.id), url: './',
+          },
+        });
+      } else if (o.to && !sent.includes(toKey)) {
+        const prev = sent.find((k) => k.startsWith(`et:${o.id}:`))?.slice(`et:${o.id}:`.length);
+        const later = !prev || new Date(o.to) > new Date(prev);
+        out.push({
+          endpoint: s.endpoint, keys: [toKey],
+          payload: {
+            title: later ? 'Аварійне вимкнення триватиме довше' : 'Світло можуть увімкнути раніше',
+            body: `${addr}: ДТЕК тепер очікує світло до ${dayTime(o.to, now)}${prev ? ` (було до ${dayTime(prev, now)})` : ''}.`,
+            tag: tag(o.id), url: './',
+          },
+        });
+      }
+      continue;
+    }
+    if (o) continue; // DTEK's expected end has passed but the outage is still listed: wait
+    // Announced earlier (within a day) and now gone from DTEK's data.
+    const started = sent.find((k) => k.startsWith('em:'));
+    if (!started) continue;
+    const id = started.slice(3);
+    if (sent.includes(`ee:${id}`) || (id !== 'x' && now - new Date(id).getTime() > 36 * 3600000)) continue;
+    out.push({
+      endpoint: s.endpoint, keys: [`ee:${id}`],
+      payload: {
+        title: 'Аварійне вимкнення закінчилося',
+        body: `${addr}: ДТЕК більше не показує вимкнення, світло мало повернутися.`,
+        tag: tag(id), url: './',
+      },
+    });
   }
   return out;
 }

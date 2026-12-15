@@ -1803,7 +1803,8 @@ function realInfo(rs) {
 /* ---------- app on the phone: install, offline, notifications before an outage ---------- */
 
 // The site works as an app: icon on the home screen, opens without internet with the last saved
-// data (sw.js), and can warn 15/30/60 minutes before an outage at "my" address. Notifications come
+// data (sw.js), and can warn 15/30/60 minutes before an outage at "my" address, and tell about an
+// emergency outage DTEK shows for "my" house. Notifications come
 // through the browser's own push service from the reports worker (worker/src/push.js), so they
 // arrive also when the site is closed. On iPhone and iPad this works only from the home screen icon.
 const PUSH_KEY = 'svitlo.push', INSTALL_KEY = 'svitlo.install';
@@ -1831,6 +1832,9 @@ async function pushApi(op, body) {
 
 /** Groups notifications should follow: the saved address or group. */
 const myGroups = () => (selFromMy(state.my)?.groups || []).slice(0, 3);
+/** The saved house, for emergency outages. A saved group has none. */
+const myHouse = () => (state.my?.kind === 'addr' && state.my.street && state.my.house ? { street: state.my.street, house: state.my.house } : {});
+const pushKeyOf = (p) => [p?.groups?.join(), p?.street || '', p?.house || ''].join('|');
 
 async function pushSubscribe(lead) {
   const groups = myGroups();
@@ -1842,8 +1846,9 @@ async function pushSubscribe(lead) {
     const { key } = await (await fetch(`${REPORTS_URL}/push/key`)).json();
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   }
-  await pushApi('subscribe', { subscription: sub.toJSON(), groups, lead });
-  savePush({ endpoint: sub.endpoint, groups, lead });
+  const house = myHouse();
+  await pushApi('subscribe', { subscription: sub.toJSON(), groups, lead, ...house });
+  savePush({ endpoint: sub.endpoint, groups, lead, ...house });
 }
 
 async function pushOff() {
@@ -1861,7 +1866,7 @@ async function pushSync() {
   if (Notification.permission !== 'granted' || !myGroups().length) { await pushOff(); renderCards(); return; }
   const reg = await swReady;
   const sub = reg && await reg.pushManager.getSubscription();
-  if (sub && sub.endpoint === app.push.endpoint && myGroups().join() === app.push.groups.join()) return;
+  if (sub && sub.endpoint === app.push.endpoint && pushKeyOf({ groups: myGroups(), ...myHouse() }) === pushKeyOf(app.push)) return;
   try { await pushSubscribe(app.push.lead); } catch (e) { /* next visit */ }
   renderCards();
 }
@@ -1884,14 +1889,18 @@ function notifyBlock(sel) {
   } else {
     const lead = app.push?.lead || app.leadPick || 30;
     const seg = `<div class="seg nt-lead" role="radiogroup" aria-label="За скільки попередити">${[15, 30, 60].map((m) => `<button type="button" data-act="push-lead" data-lead="${m}" role="radio" aria-checked="${m === lead}" class="${m === lead ? 'active' : ''}">${m === 60 ? '1 год' : `${m} хв`}</button>`).join('')}</div>`;
+    const emerg = sel.kind === 'addr'
+      ? 'Також повідомимо, коли ДТЕК покаже аварійне вимкнення за цією адресою, змінить час увімкнення або вимкнення закінчиться (дані оновлюємо кожні 30 хв).'
+      : 'Про аварійні вимкнення повідомляємо лише для збереженої адреси: знайдіть свій будинок і увімкніть сповіщення там.';
     inner = on
-      ? `<div class="nt-on">Увімкнено: за ${lead === 60 ? '1 год' : `${lead} хв`} до вимкнення ${sel.groups.length > 1 ? 'черг' : 'черги'} ${sel.groups.join(', ')} за графіком ДТЕК.</div>
+      ? `<div class="nt-on">Увімкнено: за ${lead === 60 ? '1 год' : `${lead} хв`} до вимкнення ${sel.groups.length > 1 ? 'черг' : 'черги'} ${sel.groups.join(', ')} за графіком ДТЕК${sel.kind === 'addr' ? ' і про аварійні вимкнення за адресою' : ''}.</div>
         <div class="nt-row">${seg}</div>
         <div class="actions"><button type="button" class="btn" data-act="push-test" ${app.busy ? 'disabled' : ''}>Перевірити</button><button type="button" class="btn" data-act="push-off" ${app.busy ? 'disabled' : ''}>Вимкнути</button></div>`
       : `<div class="nt-row"><span class="small" style="margin:0">За скільки:</span>${seg}</div>
         <div class="actions"><button type="button" class="btn primary" data-act="push-on" ${app.busy ? 'disabled' : ''}>Увімкнути сповіщення</button></div>
         ${isMy ? '' : `<div class="small">${sel.kind === 'group' ? 'Черга' : 'Адреса'} збережеться як «моя».</div>`}`;
-    inner += `<div class="small">Сповіщення приходять, навіть коли сайт закритий${MOBILE.matches ? '' : ' (на комп’ютері, поки браузер запущений)'}. Лише за графіком: про аварійні відключення наперед не відомо.</div>`;
+    inner += `<div class="small">${emerg}</div>
+      <div class="small">Сповіщення приходять, навіть коли сайт закритий${MOBILE.matches ? '' : ' (на комп’ютері, поки браузер запущений)'}.</div>`;
   }
   return `<details class="fold notify${on ? ' is-on' : ''}" data-sec="notify"${on ? '' : isOpen('notify')}${on ? ' open' : ''}><summary>🔔 Попередити перед вимкненням${on ? ' <span>увімкнено</span>' : ''}</summary>${head}${inner}</details>`;
 }
