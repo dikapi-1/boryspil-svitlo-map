@@ -303,17 +303,6 @@ function ago(iso) {
   return when(iso);
 }
 
-function outageBlock(o) {
-  const emergency = isEmergency(o.reason);
-  const active = outageActive(o);
-  const span = `${o.from ? `з ${when(o.from)}` : ''}${o.to ? ` орієнтовно до ${when(o.to)}` : ''}`;
-  const main = !active ? `Заплановано: ${escapeHtml(o.reason)}` : emergency ? 'Аварійне відключення' : 'Зараз відключення';
-  return `<div class="status outage ${emergency ? 'emergency' : 'off'}" style="--sc:${emergency ? EMERGENCY.color : SLOT.off.color}"><span class="dot"></span><div>
-    <div class="status-main">${main}</div>
-    <div class="status-sub">${active ? `${escapeHtml(o.reason)}, ` : ''}${span}.</div>
-    <div class="who">За даними сайту ДТЕК для цієї адреси на ${clock(o.at)}</div></div></div>`;
-}
-
 const clip = (t, n) => (t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, '')}…` : t);
 const POST_KIND = { emergency: 'Аварія', change: 'Зміни', forecast: 'Графік', info: 'Новина' };
 
@@ -326,19 +315,23 @@ function liveNotes(groups) {
   const out = [];
   for (const c of L.changes || []) {
     if (!groups.includes(c.group) || (c.date !== today && c.date !== tomorrow)) continue;
-    out.push(`<div class="live-note change"><b>Графік черги ${c.group} на ${dayName(c.date)} змінено о ${clock(c.at)}.</b> Було без світла: ${c.before}. Тепер: ${c.after}.</div>`);
+    out.push(`<div class="live-note change"><b>Графік черги ${c.group} на ${dayName(c.date)} змінено о ${clock(c.at)}.</b> Тепер без світла: ${c.after}. <span class="meta">Було: ${c.before}.</span></div>`);
   }
+  const more = [];
   for (const ch of L.checks || []) {
     if (ch.date !== today && ch.date !== tomorrow) continue;
     for (const g of ch.groups) {
       if (!groups.includes(g.group)) continue;
-      out.push(`<div class="live-note check">Черга ${g.group}, ${dayName(ch.date)}: у <a href="${escapeHtml(ch.url)}" target="_blank" rel="noopener">${escapeHtml(ch.source)}</a>${ch.asOf ? ` (станом на ${ch.asOf})` : ''} інший графік: без світла ${g.theirs}. У ДТЕК: ${g.dtek}.</div>`);
+      more.push(`<div class="live-note check">Черга ${g.group}, ${dayName(ch.date)}: у <a href="${escapeHtml(ch.url)}" target="_blank" rel="noopener">${escapeHtml(ch.source)}</a>${ch.asOf ? ` (станом на ${ch.asOf})` : ''} інший графік: без світла ${g.theirs}. У ДТЕК: ${g.dtek}.</div>`);
     }
   }
   const since = Date.now() - 6 * 3600000;
   const posts = (L.posts || []).filter((p) => new Date(p.date) > since && p.kind !== 'forecast' && p.groups.some((g) => groups.includes(g))).slice(0, 3);
   for (const p of posts) {
-    out.push(`<div class="live-note post ${p.kind}"><span class="meta">${escapeHtml(p.source)} · ${ago(p.date)}</span> ${escapeHtml(clip(p.text, 220))} <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">у Telegram</a></div>`);
+    more.push(`<div class="live-note post ${p.kind}"><span class="meta">${escapeHtml(p.source)} · ${ago(p.date)}</span> ${escapeHtml(clip(p.text, 220))} <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">у Telegram</a></div>`);
+  }
+  if (more.length) {
+    out.push(`<details class="fold" data-sec="news"${isOpen('news')}><summary>💬 Пишуть про ${groups.length > 1 ? 'ці черги' : `чергу ${groups[0]}`} <span>${more.length}</span></summary>${more.join('')}</details>`);
   }
   return out.join('');
 }
@@ -357,6 +350,9 @@ function newsPost(p) {
     ${long ? `<button type="button" class="more">${open ? 'Згорнути' : 'Показати повністю'}</button>` : ''}<a href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Відкрити в Telegram</a></div>`;
 }
 
+const houseWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'будинок' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'будинки' : 'будинків');
+const streetWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'вулиці' : 'вулицях');
+
 /** "Що відбувається": outages by address, schedule changes, Telegram posts. */
 function renderNews() {
   const el = $('news');
@@ -370,7 +366,7 @@ function renderNews() {
     el.hidden = !state.liveStale;
     return;
   }
-  const wasOpen = !!el.querySelector('.posts details[open]');
+  const wasOpen = !!el.querySelector('details.posts[open]');
   const parts = [];
 
   // Outages reported by DTEK for addresses right now.
@@ -390,11 +386,14 @@ function renderNews() {
   }
   if (L.outages) {
     const list = [...streets.entries()].sort((a, b) => b[1].n - a[1].n);
-    const shown = list.slice(0, 8).map(([s, v]) => `<li><button type="button" data-street="${escapeHtml(s)}">${escapeHtml(s)}</button> <span>${v.n} буд.${v.to ? `, до ~${when(v.to)}` : ''}</span></li>`).join('');
+    const li = ([s, v]) => `<li><button type="button" data-street="${escapeHtml(s)}">${escapeHtml(s)}</button> <span>${v.n} буд.${v.to ? `, до ~${when(v.to)}` : ''}</span></li>`;
+    const rest = list.slice(5);
     parts.push(emergencyHouses
-      ? `<div class="emerg"><b>Аварійні відключення зараз: ${emergencyHouses} буд. на ${list.length} вул.</b>
-        <ul>${shown}</ul>${list.length > 8 ? `<div class="small">та ще ${list.length - 8} вулиць</div>` : ''}
-        <div class="small">За даними сайту ДТЕК на ${clock(L.outages.at)}${L.outages.stale ? ' (останній успішний збір)' : ''}. Усього відключень за адресами, разом із графіком: ${houses} буд.</div></div>`
+      ? `<div class="emerg"><b>⚠ Аварійні відключення: ${emergencyHouses} ${houseWord(emergencyHouses)} на ${list.length} ${streetWord(list.length)}</b>
+        <div class="small">На карті в режимі «Світло зараз» вони фіолетові. Найбільше:</div>
+        <ul>${list.slice(0, 5).map(li).join('')}</ul>
+        ${rest.length ? `<details><summary>Усі вулиці (ще ${rest.length})</summary><ul>${rest.map(li).join('')}</ul></details>` : ''}
+        <div class="small">Дані сайту ДТЕК на ${clock(L.outages.at)}${L.outages.stale ? ' (останній успішний збір)' : ''}.</div></div>`
       : `<div class="small">ДТЕК не повідомляє про аварійні відключення в Борисполі (перевірено о ${clock(L.outages.at)}).</div>`);
   }
 
@@ -408,15 +407,14 @@ function renderNews() {
       if (!byTime.has(k)) byTime.set(k, { at: c.at, date: c.date, groups: [] });
       byTime.get(k).groups.push(c.group);
     }
-    parts.push(`<div class="changes"><b>Зміни графіка ДТЕК</b><ul>${[...byTime.values()].slice(0, 5).map((x) => `<li>${when(x.at)}: на ${x.date === today ? 'сьогодні' : 'завтра'}, черги ${x.groups.join(', ')}</li>`).join('')}</ul></div>`);
+    parts.push(`<div class="changes"><b>Графік змінено</b><ul>${[...byTime.values()].slice(0, 3).map((x) => `<li>${when(x.at)}: на ${x.date === today ? 'сьогодні' : 'завтра'}, ${x.groups.length > 1 ? 'черги' : 'черга'} ${x.groups.sort().join(', ')}</li>`).join('')}</ul></div>`);
   }
 
   // Telegram.
   const posts = (L.posts || []).filter((p) => p.kind !== 'info' || p.channel === 'electronewsboryspil');
   if (posts.length) {
-    const first = posts.slice(0, 4).map(newsPost).join('');
-    const rest = posts.slice(4, 30).map(newsPost).join('');
-    parts.push(`<div class="posts"><b>Telegram</b>${first}${rest ? `<details${wasOpen ? ' open' : ''}><summary>Ще ${Math.min(posts.length, 30) - 4}</summary>${rest}</details>` : ''}</div>`);
+    const shown = posts.slice(0, 30);
+    parts.push(`<details class="fold posts"${wasOpen ? ' open' : ''}><summary>💬 Новини з Telegram <span>${shown.length}, остання ${ago(shown[0].date)}</span></summary>${shown.map(newsPost).join('')}</details>`);
   }
 
   el.innerHTML = `<div class="section-head"><h2>Що відбувається</h2><span class="small" style="margin:0">оновлено ${ago(L.updated)}</span></div>${parts.join('')}`;
@@ -601,8 +599,10 @@ async function applyTheme() {
   const dark = isDark();
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#16181d' : '#ffffff');
-  const b = $('btn-theme');
-  if (b) b.title = { auto: 'Тема: як у системі', light: 'Тема: світла', dark: 'Тема: темна' }[theme.pref];
+  for (const b of document.querySelectorAll('[data-theme-pick]')) {
+    b.classList.toggle('active', b.dataset.themePick === theme.pref);
+    b.setAttribute('aria-checked', String(b.dataset.themePick === theme.pref));
+  }
   const style = await baseStyle(dark);
   if (state.styleDark === dark) return;
   state.styleDark = dark;
@@ -612,6 +612,13 @@ async function applyTheme() {
   });
 }
 DARK_MQ.addEventListener?.('change', () => { if (theme.pref === 'auto') applyTheme(); });
+for (const b of document.querySelectorAll('[data-theme-pick]')) {
+  b.addEventListener('click', () => {
+    theme.pref = b.dataset.themePick;
+    try { theme.pref === 'auto' ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, theme.pref); } catch (e) { /* private mode */ }
+    applyTheme();
+  });
+}
 
 /* ---------- map helpers ---------- */
 
@@ -674,22 +681,13 @@ function onMapClick(e) {
   }
 }
 
-/** Two buttons over the map: 3D buildings and the light / dark theme. */
+/** Button over the map: 3D buildings. */
 class ExtraControl {
   onAdd() {
     const c = document.createElement('div');
     c.className = 'maplibregl-ctrl maplibregl-ctrl-group extra-ctrl';
-    c.innerHTML = '<button type="button" id="btn-3d" aria-pressed="false" title="Об’ємні будинки (3D)">3D</button>'
-      + '<button type="button" id="btn-theme" title="Тема"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18z" fill="currentColor"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>';
+    c.innerHTML = '<button type="button" id="btn-3d" aria-pressed="false" title="Об’ємні будинки (3D)">3D</button>';
     c.querySelector('#btn-3d').addEventListener('click', () => set3d(!state.is3d));
-    c.querySelector('#btn-theme').addEventListener('click', () => {
-      // auto → the opposite of what the system shows → the other one → auto
-      const order = DARK_MQ.matches ? ['auto', 'light', 'dark'] : ['auto', 'dark', 'light'];
-      theme.pref = order[(order.indexOf(theme.pref) + 1) % 3];
-      try { theme.pref === 'auto' ? localStorage.removeItem(THEME_KEY) : localStorage.setItem(THEME_KEY, theme.pref); } catch (e) { /* private mode */ }
-      applyTheme();
-      toast({ auto: 'Тема як у системі', light: 'Світла тема', dark: 'Темна тема' }[theme.pref]);
-    });
     return c;
   }
   onRemove() {}
@@ -733,13 +731,54 @@ function badges(groups) {
   return `<div class="badges">${groups.map((g) => `<span class="badge" style="--gc:${GROUP_COLORS[g] || '#999'}"><i></i>Черга ${g}</span>`).join('')}</div>`;
 }
 
-/** byPlan: an actual outage is shown above, so this is only what the schedule says. */
-function statusBlocks(groups, byPlan = false) {
+/** Short schedule line for the "why" list: "світла немає, увімкнуть о 02:30, через 1 год". */
+function planLine(g, many) {
+  const s = groupStatus(g);
+  const word = { off: 'світла немає', on: 'світло є', maybe: 'можливе відключення', none: 'графіка немає' }[s.key] || s.main.toLowerCase();
+  const sub = s.sub ? `, ${s.sub.charAt(0).toLowerCase()}${s.sub.slice(1)}` : '';
+  return { color: s.st.color, html: `<b>Графік ДТЕК${many ? `, черга ${g}` : ''}:</b> ${word}${s.key === 'none' ? '' : sub}${s.preset ? ' (орієнтовно)' : ''}` };
+}
+
+/**
+ * The answer to "is there power now?" for a place: one headline, then where it comes from.
+ * Order of trust: DTEK's outage at this address, then residents / Telegram, then the schedule.
+ */
+function nowBlock(groups, out, rs) {
+  const active = outageActive(out);
+  const why = [];
+  let head = null;
+  if (active) {
+    const em = isEmergency(out.reason);
+    head = {
+      cls: em ? 'emergency' : 'off', color: em ? EMERGENCY.color : SLOT.off.color,
+      main: em ? 'Аварійне відключення' : 'Світла немає',
+      sub: out.to ? `Орієнтовно до <b>${when(out.to)}</b>` : 'Час увімкнення невідомий',
+    };
+    why.push({ color: head.color, html: `<b>ДТЕК для цієї адреси:</b> ${escapeHtml(out.reason)}${out.from ? `, з ${when(out.from)}` : ''} <span class="meta">(дані на ${clock(out.at)})</span>` });
+  }
+  if (rs) {
+    const r = realInfo(rs);
+    if (!head) head = { cls: rs.status, color: SLOT[rs.status].color, main: r.main, sub: '' };
+    why.push({ color: SLOT[rs.status].color, html: `<b>${r.who}:</b> ${r.text}` });
+  }
+  if (!head) {
+    // Only the schedule: the usual card, one status per group.
+    const planned = out ? `<ul class="why"><li style="--sc:${SLOT.off.color}"><b>ДТЕК для цієї адреси:</b> заплановано ${escapeHtml(out.reason)}${out.from ? `, з ${when(out.from)}` : ''}${out.to ? ` до ${when(out.to)}` : ''}</li></ul>` : '';
+    return `<div data-peek-end>${statusBlocks(groups)}</div>${planned}`;
+  }
+  for (const g of groups) why.push(planLine(g, groups.length > 1));
+  return `<div class="status ${head.cls}" style="--sc:${head.color}" data-peek-end><span class="dot"></span><div>
+      <div class="who">Зараз</div><div class="status-main">${head.main}</div>${head.sub ? `<div class="status-sub">${head.sub}</div>` : ''}</div></div>
+    <ul class="why">${why.map((w) => `<li style="--sc:${w.color}">${w.html}</li>`).join('')}</ul>`;
+}
+
+/** What the schedule says for each group right now. */
+function statusBlocks(groups) {
   return groups.map((g) => {
     const s = groupStatus(g);
-    return `<div class="status ${s.key}${byPlan ? ' plan' : ''}" style="--sc:${s.st.color}"><span class="dot"></span><div>
-      ${groups.length > 1 || byPlan ? `<div class="who">${byPlan ? 'За графіком' : ''}${groups.length > 1 ? `${byPlan ? ', ч' : 'Ч'}ерга ${g}` : ''}</div>` : ''}
-      <div class="status-main">${s.main}</div><div class="status-sub">${s.sub}${s.preset ? ' (за тижневим шаблоном)' : ''}</div></div></div>`;
+    return `<div class="status ${s.key}" style="--sc:${s.st.color}"><span class="dot"></span><div>
+      <div class="who">Зараз за графіком ДТЕК${groups.length > 1 ? `, черга ${g}` : ''}</div>
+      <div class="status-main">${s.key === 'off' ? 'Світла немає' : s.main}</div><div class="status-sub">${s.sub}${s.preset ? ' (орієнтовно)' : ''}</div></div></div>`;
   }).join('');
 }
 
@@ -754,7 +793,7 @@ function timeline(group, offset) {
   const nowLine = offset === 0 ? `<i class="now-line" style="--x:${(nowMinutes() / 1440) * 100}%"></i>` : '';
   const off = periods(d.slots, 'off'), maybe = periods(d.slots, 'maybe');
   const label = offset === 0 ? 'Сьогодні' : 'Завтра';
-  const kind = d.kind === 'preset' ? 'графіка ще немає, орієнтовно за тижневим шаблоном' : 'графік ДТЕК';
+  const kind = d.kind === 'preset' ? 'графіка ще немає, орієнтовно' : 'графік ДТЕК';
   let text = off.length ? `Без світла: ${off.join(', ')}` : (maybe.length ? '' : 'Відключень немає');
   if (maybe.length) text += `${text ? '. ' : ''}Можливі: ${maybe.join(', ')}`;
   return `<div class="day"><div class="day-title"><b>${label}</b><span>${kind}</span></div>
@@ -819,7 +858,7 @@ function statsPart(groups) {
   }).join('');
   if (!blocks) return '';
   const head = (() => { const w = pastTotals(groups[0], 7); return w.days ? `за ${w.days} ${dayWordN(w.days)} ${fmtH(w.off)} год без світла` : ''; })();
-  return `<details class="stats"${state.statsOpen ? ' open' : ''}><summary>Статистика відключень <span>${head}</span></summary>
+  return `<details class="fold stats" data-sec="stats"${isOpen('stats')}><summary>📊 Статистика відключень <span>${head}</span></summary>
     ${blocks}<div class="small">За графіком ДТЕК: години, коли світла немає (темне) і коли можливе відключення (світле). Дні до 12.12 взято з щоденних прогнозів каналу ElectroNews Бориспіль, які переписують графік ДТЕК.</div></details>`;
 }
 
@@ -865,14 +904,14 @@ function placeCard(sel) {
     <div class="card-label">${label}${isMy ? '' : '<button type="button" class="close" data-act="close" aria-label="Закрити">×</button>'}</div>
     <h3>${title}</h3>
     ${sel.kind === 'group' ? '' : badges(groups)}
-    <div data-peek-end>${rs ? realBlock(rs, groups) : ''}${out ? outageBlock(out) : ''}${groups.length ? statusBlocks(groups, outageActive(out) || !!rs) : '<div class="status"><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}</div>
+    ${groups.length ? nowBlock(groups, out, rs) : '<div class="status" data-peek-end><div><div class="status-main">ДТЕК не вказує черги для цієї адреси</div></div></div>'}
     ${groups.length ? schedulePart(groups) : ''}
-    ${groups.length ? statsPart(groups) : ''}
-    ${residentsBlock(sel)}
-    ${notifyBlock(sel)}
-    ${groups.length ? liveNotes(groups) : ''}
-    ${notes}
     ${actions ? `<div class="actions">${actions}</div>` : ''}
+    ${residentsBlock(sel)}
+    ${groups.length ? liveNotes(groups) : ''}
+    ${notifyBlock(sel)}
+    ${groups.length ? statsPart(groups) : ''}
+    ${notes}
     ${sel.osm || ''}
   </article>`;
 }
@@ -926,8 +965,8 @@ function emptyCard() {
   return `<article class="card empty">
     <h3${summary ? '' : ' data-peek-end'}>Коли вимкнуть світло у вас?</h3>
     ${summary ? `<p class="now-summary" data-peek-end>${summary}</p>` : ''}
-    <p>Знайдіть свою адресу в пошуку вгорі або торкніться будинку на карті. Збережіть її, і наступного разу сайт одразу покаже ваш графік.</p>
-    <p style="margin-bottom:6px">Знаєте свою чергу? Оберіть її:</p>
+    <p>Введіть свою адресу вгорі або натисніть на свій будинок на карті.</p>
+    <p style="margin-bottom:6px">Або оберіть свою чергу, якщо знаєте її:</p>
     ${groupGrid()}
   </article>`;
 }
@@ -952,9 +991,17 @@ function renderCards() {
   }
   el.innerHTML = html;
   updatePeek();
+  renderLegend();
 }
 
-$('cards').addEventListener('toggle', (e) => { if (e.target.matches('details.stats')) state.statsOpen = e.target.open; }, true);
+// Folded parts of a card (statistics, news, notifications) stay as the visitor left them when the card redraws.
+state.openSecs = new Set();
+const isOpen = (k) => (state.openSecs.has(k) ? ' open' : '');
+$('cards').addEventListener('toggle', (e) => {
+  const k = e.target.dataset?.sec;
+  if (!k) return;
+  if (e.target.open) state.openSecs.add(k); else state.openSecs.delete(k);
+}, true);
 $('cards').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act],[data-group],[data-house]');
   if (!b) return;
@@ -1143,22 +1190,27 @@ function splitAddress(a) {
 
 function renderLegend() {
   const el = $('legend');
-  if (state.mode === 'groups') {
+  const startCard = !state.sel && !state.my;
+  if (state.mode === 'groups' && startCard && !state.focus) {
+    // The start card already lists all groups with their colours.
+    el.innerHTML = '<div class="lhint lead"><span>Колір будинку означає його чергу, як на картках черг вище. Натисніть будинок, щоб побачити графік.</span></div>';
+  } else if (state.mode === 'groups') {
     el.innerHTML = `<div class="lgrid">${GROUPS.map((g) => {
       const ns = slotState(g);
       const cls = state.focus ? (state.focus.includes(g) ? 'solo' : 'off') : '';
       return `<div class="litem ${cls}" role="button" tabindex="0" data-g="${g}" style="--gc:${GROUP_COLORS[g]};--sc:${ns.color}" title="Черга ${g}: зараз ${ns.label.toLowerCase()}">
         <span class="sw"></span>${g}<span class="now"></span></div>`;
     }).join('')}</div>
-    <div class="lhint"><span>${state.focus ? `Виділено ${state.focus.length > 1 ? 'черги' : 'чергу'} ${state.focus.join(', ')}, інші сірі` : 'Торкніться черги, щоб виділити лише її. Крапка: чи є світло зараз.'}</span>
+    <div class="lhint"><span>${state.focus ? `Виділено ${state.focus.length > 1 ? 'черги' : 'чергу'} ${state.focus.join(', ')}, інші сірі.` : 'Колір будинку означає його чергу. Натисніть чергу, щоб виділити лише її. Крапка: зелена, якщо світло зараз є.'}</span>
     ${state.focus ? '<button type="button" data-all>Показати всі</button>' : ''}</div>`;
   } else {
     const n = kyivNow();
     const from = hhmm(nowSlot()), to = hhmm(nowSlot() + 1);
-    const rows = [SLOT.on, SLOT.maybe, SLOT.off, NO_DATA];
-    if (state.outages.size) rows.splice(3, 0, EMERGENCY);
-    el.innerHTML = rows.map((s) => `<div class="srow" style="--sc:${s.color}"><i></i>${s.label}</div>`).join('')
-      + `<div class="lhint"><span>Колір будинку: стан за графіком зараз, ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to}${state.outages.size ? '. Фіолетовим позначено будинки й вулиці, де ДТЕК зараз повідомляє про аварійне відключення (поза графіком), червоним: інші відключення за адресою' : ''}. Якщо мешканці (2+ відмітки в будинку або відмітки з 3+ будинків черги за 45 хв) чи Telegram кажуть інакше, показано те, що відбувається насправді.</span></div>`;
+    const rows = [[SLOT.on, 'Світло є'], [SLOT.maybe, 'Можливе відключення'], [SLOT.off, 'Світла немає']];
+    if (state.outages.size) rows.push([EMERGENCY, 'Аварійне відключення (поза графіком)']);
+    rows.push([NO_DATA, 'Немає графіка']);
+    el.innerHTML = rows.map(([s, t]) => `<div class="srow" style="--sc:${s.color}"><i></i>${t}</div>`).join('')
+      + `<div class="lhint"><span>Стан на ${from}–${to === '00:00' && n.hour === 23 ? '24:00' : to} за графіком ДТЕК. Якщо ДТЕК повідомляє про аварію за адресою або кілька сусідів відмітили інше, показано те, що є насправді.</span></div>`;
   }
   el.insertAdjacentHTML('beforeend', reportsLegend());
 }
@@ -1603,17 +1655,16 @@ function residentsBlock(sel) {
   if (sel.kind !== 'addr' || !sel.street || !sel.groups.length) return '';
   const key = `${sel.street}|${sel.house}`;
   const mine = myVote(key);
-  const here = a ? `<div class="res-line res-main ${a.lastStatus}">Цей будинок: ${reportLine(a)}</div>`
-    : `<div class="res-line">${reports.error ? 'Не вдалося завантажити відмітки.' : `Для цього будинку за ${hours} год відміток немає.`}</div>`;
+  const here = a ? `<div class="res-line res-main ${a.lastStatus}">Сусіди з цього будинку: ${reportLine(a)}</div>`
+    : reports.error ? '<div class="res-line">Не вдалося завантажити відмітки.</div>' : '';
   return `<div class="residents">
-    <div class="res-head">Чи є світло зараз? <span>відмітки мешканців</span></div>
-    ${here}${groupLines}
+    <div class="res-head">Ви тут живете? Чи є у вас світло?</div>
     <div class="res-btns">
       <button type="button" class="rbtn on${mine === 'on' ? ' mine' : ''}" data-act="rep-on" ${reports.busy ? 'disabled' : ''}>💡 Є світло</button>
       <button type="button" class="rbtn off${mine === 'off' ? ' mine' : ''}" data-act="rep-off" ${reports.busy ? 'disabled' : ''}>✕ Немає світла</button>
     </div>
-    <div class="small">${mine ? 'Ваша відмітка врахована. Світло змінилося? Натисніть іншу кнопку.' : 'Ви за цією адресою? Позначте, чи є у вас світло просто зараз.'}
-      Відмітки видно всім ${hours} год, без реєстрації й особистих даних. З одного телефона можна позначити до 3 адрес одночасно.</div>
+    ${here}${groupLines}
+    <div class="small">${mine ? 'Дякуємо, відмітку враховано. Світло змінилося? Натисніть іншу кнопку. ' : ''}Відмітку побачать сусіди протягом ${hours} год. Анонімно, без реєстрації.</div>
   </div>`;
 }
 
@@ -1649,9 +1700,9 @@ function reportsLegend() {
   const on = list.filter((a) => a.lastStatus === 'on').length, off = list.length - on;
   const hours = Math.round(reports.windowMin / 60);
   const stat = !reports.loaded ? (reports.error ? 'не вдалося завантажити' : 'завантаження…')
-    : list.length ? `будинків з відмітками ${list.length} (💡 є світло: ${on}, ✕ немає: ${off})` : 'поки немає';
+    : list.length ? `${list.length} ${houseWord(list.length)}, 💡 ${on}, ✕ ${off}` : 'поки немає';
   return `<label class="rtoggle"><input type="checkbox" data-reports ${reports.show ? 'checked' : ''}>
-    <span>Відмітки мешканців за ${hours} год: ${stat}</span></label>`;
+    <span>Показувати відмітки сусідів (💡 є світло, ✕ немає) <span class="meta">за ${hours} год: ${stat}</span></span></label>`;
 }
 
 /* ---------- real status: residents' reports and Telegram on top of the DTEK schedule ---------- */
@@ -1740,19 +1791,13 @@ function nowColor(groups) {
   return rs ? SLOT[rs.status].color : worstNow(groups).color;
 }
 
-function realBlock(rs, groups) {
-  const plan = groups.length ? worstNow(groups) : NO_DATA;
-  const planOff = plan === SLOT.off, planOn = plan === SLOT.on;
-  const agree = (rs.status === 'off' && planOff) || (rs.status === 'on' && planOn);
+/** Headline and source line for what residents or Telegram say right now. */
+function realInfo(rs) {
   const likely = rs.src === 'tg' || rs.src === 'group';
   const main = rs.status === 'off' ? (likely ? 'Ймовірно, світла немає' : 'Світла немає') : (likely ? 'Ймовірно, світло є' : 'Світло є');
-  const plain = { on: 'світло є', off: 'світла немає', maybe: 'можливе відключення' };
-  const planKey = planOff ? 'off' : planOn ? 'on' : plan === SLOT.maybe ? 'maybe' : null;
-  const planText = planKey ? (agree ? 'Збігається з графіком ДТЕК.' : `За графіком ДТЕК зараз ${plain[planKey]}.`) : '';
-  return `<div class="status real ${rs.status}${agree ? '' : ' differs'}" style="--sc:${SLOT[rs.status].color}"><span class="dot"></span><div>
-    <div class="who">Насправді зараз, за ${rs.src === 'tg' ? 'Telegram' : 'повідомленнями мешканців'}</div>
-    <div class="status-main">${main}</div>
-    <div class="status-sub">${rs.url ? `<a href="${escapeHtml(rs.url)}" target="_blank" rel="noopener">${rs.sub}</a>` : rs.sub}, ${ago(rs.at)}. ${planText}</div></div></div>`;
+  const who = rs.src === 'tg' ? 'Telegram' : 'Мешканці';
+  const text = `${rs.url ? `<a href="${escapeHtml(rs.url)}" target="_blank" rel="noopener">${rs.sub}</a>` : rs.sub}, ${ago(rs.at)}`;
+  return { main, who, text };
 }
 
 /* ---------- app on the phone: install, offline, notifications before an outage ---------- */
@@ -1827,7 +1872,7 @@ function notifyBlock(sel) {
   const isMy = sameAs(sel, state.my);
   const on = app.push && isMy;
   if (app.push && !isMy) return ''; // notifications already follow another address
-  const head = '<div class="nt-head">🔔 Попередити перед вимкненням</div>';
+  const head = '';
   let inner;
   if (IOS && !STANDALONE) {
     inner = `<div class="small">На iPhone сповіщення працюють лише із застосунку. Натисніть «Поділитися» <span class="ios-share" aria-hidden="true"></span> у Safari,
@@ -1848,7 +1893,7 @@ function notifyBlock(sel) {
         ${isMy ? '' : `<div class="small">${sel.kind === 'group' ? 'Черга' : 'Адреса'} збережеться як «моя».</div>`}`;
     inner += `<div class="small">Сповіщення приходять, навіть коли сайт закритий${MOBILE.matches ? '' : ' (на комп’ютері, поки браузер запущений)'}. Лише за графіком: про аварійні відключення наперед не відомо.</div>`;
   }
-  return `<div class="notify${on ? ' is-on' : ''}">${head}${inner}</div>`;
+  return `<details class="fold notify${on ? ' is-on' : ''}" data-sec="notify"${on ? '' : isOpen('notify')}${on ? ' open' : ''}><summary>🔔 Попередити перед вимкненням${on ? ' <span>увімкнено</span>' : ''}</summary>${head}${inner}</details>`;
 }
 
 async function notifyAction(act, b, sel) {

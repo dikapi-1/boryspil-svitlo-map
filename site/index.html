@@ -43,7 +43,7 @@
     </button>
   </div>
 
-  <!-- Phones: the colour mode switch floats over the map, under the search bar. -->
+  <!-- What the colours on the map show: floats over the map (under the search bar on phones). -->
   <div id="mode-float" class="seg" role="tablist" aria-label="Що показувати кольором">
     <button type="button" data-mode="groups" class="active" role="tab" aria-selected="true">Черги</button>
     <button type="button" data-mode="now" role="tab" aria-selected="false">Світло зараз</button>
@@ -61,22 +61,25 @@
 
       <section id="legend-box">
         <div class="section-head">
-          <h2>На карті</h2>
-          <div class="seg" role="tablist" aria-label="Що показувати кольором">
-            <button type="button" data-mode="groups" class="active" role="tab" aria-selected="true">Черги</button>
-            <button type="button" data-mode="now" role="tab" aria-selected="false">Світло зараз</button>
-          </div>
+          <h2>Що означають кольори на карті</h2>
         </div>
         <div id="legend"></div>
         <div class="shapes">
           <span><i class="shape solid"></i>будинок</span>
-          <span><i class="shape dashed"></i>місце приблизне</span>
-          <span><i class="shape line"></i>вулиця, будинки не знайдено</span>
+          <span><i class="shape dashed"></i>будинок, місце приблизне</span>
+          <span><i class="shape line"></i>вулиця, де точне місце будинків невідоме</span>
         </div>
       </section>
 
       <details id="about">
-        <summary>Про дані та джерела</summary>
+        <summary>Про сайт, джерела і тема</summary>
+        <div class="theme-row"><span>Тема</span>
+          <div class="seg" role="radiogroup" aria-label="Тема">
+            <button type="button" data-theme-pick="auto" role="radio">Як у системі</button>
+            <button type="button" data-theme-pick="light" role="radio">Світла</button>
+            <button type="button" data-theme-pick="dark" role="radio">Темна</button>
+          </div>
+        </div>
         <div id="status"></div>
         <div id="sources"></div>
         <p>

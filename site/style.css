@@ -233,17 +233,17 @@ h1, h2, h3 { margin: 0; }
 #sources ul { margin: 4px 0 0; padding-left: 4px; list-style: none; }
 #sources li.err { color: #a33; }
 
-#mode-float { display: none; }
+/* Colour mode switch over the map (desktop: top-left corner of the map). */
+#mode-float {
+  display: inline-flex; position: fixed; z-index: 999; left: calc(var(--side) + 12px); top: 12px;
+  box-shadow: var(--shadow); background: #ececf0;
+}
+#mode-float button { padding: 7px 12px; font-size: 14px; }
 .stale { background: #fff4d6; color: #6b4b00; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
 
 /* ---------- phones: full-screen map, floating search, bottom sheet ---------- */
 @media (max-width: 760px) {
-  #mode-float {
-    display: inline-flex; position: fixed; z-index: 999; left: 10px; top: calc(var(--top-h, 60px) + 8px);
-    box-shadow: var(--shadow); background: #ececf0;
-  }
-  #mode-float button { padding: 7px 12px; font-size: 14px; }
-  #legend-box .seg { display: none; }
+  #mode-float { left: 10px; top: calc(var(--top-h, 60px) + 8px); }
   #map { left: 0; }
   #top {
     width: auto; right: 0; border: 0; background: transparent; padding: calc(8px + env(safe-area-inset-top)) 10px 0;
@@ -308,9 +308,6 @@ h1, h2, h3 { margin: 0; }
 #legend .rtoggle input { margin: 2px 0 0; }
 
 /* ---------- statistics ---------- */
-details.stats { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
-details.stats summary { cursor: pointer; font-weight: 600; font-size: 14px; }
-details.stats summary span { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 4px; }
 .stat .bars { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; height: 64px; align-items: end; margin-top: 8px; }
 .stat .bar { position: relative; height: 100%; background: #f2f2f5; border-radius: 4px; overflow: hidden; display: flex; flex-direction: column-reverse; }
 .stat .bar i { display: block; width: 100%; flex: none; }
@@ -322,8 +319,6 @@ details.stats summary span { font-weight: 400; color: var(--muted); font-size: 1
 
 
 /* ---------- app: notifications, install, offline ---------- */
-.notify { margin-top: 12px; padding: 12px; border-radius: 12px; background: #f2f2f5; }
-.notify.is-on { background: #eef4fd; }
 .nt-head { font-weight: 700; font-size: 15px; margin-bottom: 6px; }
 .nt-on { font-size: 14px; margin-bottom: 8px; }
 .nt-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -340,14 +335,12 @@ details.stats summary span { font-weight: 400; color: var(--muted); font-size: 1
 .install-card .txt b { font-size: 15px; display: block; margin-bottom: 2px; }
 .install-card .actions { margin-top: 8px; }
 #offline {
-  position: fixed; z-index: 1002; left: calc(var(--side) + 12px); top: 12px; background: var(--ink); color: #fff;
+  position: fixed; z-index: 1002; left: calc(var(--side) + 12px); top: 58px; background: var(--ink); color: #fff;
   padding: 7px 12px; border-radius: 10px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100% - var(--side) - 24px);
 }
 @media (max-width: 760px) {
   #offline { left: 12px; top: auto; bottom: calc(var(--peek, 190px) + 12px); max-width: calc(100% - 24px); }
 }
-[data-theme=dark] .notify { background: #23262e; }
-[data-theme=dark] .notify.is-on { background: #1c2636; }
 [data-theme=dark] #offline { background: #ececf1; color: #121419; }
 
 /* ---------- dark theme (system setting or the button on the map) ---------- */
@@ -396,8 +389,25 @@ details.stats summary span { font-weight: 400; color: var(--muted); font-size: 1
 [data-theme=dark] .stat .bar { background: #2a2d35; }
 [data-theme=dark] .stat .bar.nodata { background: repeating-linear-gradient(135deg, #2a2d35 0 4px, #23262e 4px 8px); }
 
-/* ---------- real status (residents / Telegram) ---------- */
-.status.real { margin-bottom: 8px; border: 2px solid var(--sc); }
-.status.real.on { background: #e9f6ec; }
-.status.real.off { background: #fdecec; }
-.status.real .status-sub a { color: inherit; }
+/* ---------- simpler card: one answer, where it comes from, folded extras ---------- */
+.status .who { text-transform: none; }
+.why { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13.5px; color: #3a3a3c; }
+.why li { position: relative; padding: 3px 0 3px 18px; }
+.why li::before { content: ""; position: absolute; left: 3px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--sc); }
+.why .meta, .live-note .meta, .rtoggle .meta { color: var(--muted); }
+.status-sub a { color: inherit; }
+details.fold { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; background: none; border-radius: 0; padding-left: 0; padding-right: 0; padding-bottom: 0; }
+details.fold > summary { cursor: pointer; font-weight: 600; font-size: 14px; list-style: none; display: block; position: relative; padding-right: 22px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::after { content: "›"; position: absolute; right: 4px; top: 0; color: var(--muted); font-size: 18px; line-height: 1; transition: transform .15s; }
+details.fold[open] > summary::after { transform: rotate(90deg); }
+details.fold > summary span { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 4px; }
+details.fold > :not(summary):first-of-type { margin-top: 8px; }
+details.fold.notify .nt-row { margin-top: 8px; }
+#news details.fold.posts { margin-top: 12px; }
+#news .emerg details summary { margin-top: 6px; }
+#legend .lhint.lead { margin-top: 0; font-size: 13.5px; }
+.theme-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 14px; color: var(--ink); }
+.residents { margin-top: 12px; }
+.residents .res-line { margin-top: 8px; }
+[data-theme=dark] .why { color: #c9c9d0; }
