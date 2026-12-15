@@ -1,4 +1,4 @@
-// Collects the outage group of every house in Boryspil from the DTEK KREM website.
+// Collects the outage group of every house in Boryspil and the villages of its hromada from the DTEK KREM website.
 //
 // The site is behind an anti-bot challenge (Imperva), so it is opened in headless Chromium
 // and the requests are sent from inside the page, exactly like the address form does:
@@ -9,6 +9,7 @@
 
 import { chromium } from 'playwright';
 import { openPage, readInline, fetchStreetRaw, groupsOfRecord, PAGE_URL, CITY } from '../lib/dtek.mjs';
+import { SETTLEMENTS, streetKey } from '../lib/settlements.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -22,27 +23,37 @@ async function main() {
   try {
     let page = await openPage(browser);
     const inline = await readInline(page);
-    const streets = (inline.streets?.[CITY] || []).slice(0, LIMIT);
-    if (!streets.length) throw new Error(`No streets for ${CITY} on the page`);
+    // [settlement, street] pairs: the city first, then the villages.
+    const todo = [];
+    const settlements = {};
+    for (const st of SETTLEMENTS) {
+      const list = inline.streets?.[st.dtek] || [];
+      if (!list.length) console.warn(`No streets for ${st.dtek} on the page`);
+      settlements[st.dtek] = { name: st.name, streets: list.length };
+      for (const s of list) todo.push([st.dtek, s]);
+    }
+    if (!inline.streets?.[CITY]?.length) throw new Error(`No streets for ${CITY} on the page`);
+    const streets = todo.slice(0, LIMIT);
     console.log(`${streets.length} streets`);
 
     const result = {};
     const failed = [];
     for (let i = 0; i < streets.length; i++) {
-      const s = streets[i];
+      const [city, s] = streets[i];
+      const key = streetKey(city, s);
       let ok = false;
       for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
         try {
-          const raw = await fetchStreetRaw(page, s);
-          result[s] = Object.fromEntries(Object.entries(raw).map(([h, v]) => [h, groupsOfRecord(v)]));
+          const raw = await fetchStreetRaw(page, s, city);
+          result[key] = Object.fromEntries(Object.entries(raw).map(([h, v]) => [h, groupsOfRecord(v)]));
           ok = true;
         } catch (e) {
-          console.warn(`${s}: ${e.message} (attempt ${attempt})`);
+          console.warn(`${key}: ${e.message} (attempt ${attempt})`);
           await page.waitForTimeout(5000 * attempt);
           if (attempt === 2) page = await openPage(browser); // session may have expired
         }
       }
-      if (!ok) failed.push(s);
+      if (!ok) failed.push(key);
       if ((i + 1) % 50 === 0) console.log(`${i + 1}/${streets.length}`);
       await page.waitForTimeout(DELAY_MS);
     }
@@ -61,7 +72,7 @@ async function main() {
     await fs.mkdir(OUT_DIR, { recursive: true });
     await fs.writeFile(
       prevPath,
-      JSON.stringify({ updated: new Date().toISOString(), source: PAGE_URL, city: CITY, failed, streets: result }),
+      JSON.stringify({ updated: new Date().toISOString(), source: PAGE_URL, city: CITY, settlements, failed, streets: result }),
     );
     if (inline.fact && inline.preset) {
       await fs.writeFile(
