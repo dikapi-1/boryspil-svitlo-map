@@ -700,7 +700,12 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function norm(s) { return String(s || '').toLowerCase().replace(/[\s\-"'.]/g, '').replace(/a/g, 'а'); }
-const streetBare = (s) => s.replace(/^(вул|пров|просп|бульв|пл|туп|проїзд|мкр|в'їзд|шосе|узвіз|майдан)\.?\s+/i, '');
+/** Village streets are stored as "с. Іванків, вул. Зелена"; city streets have no prefix. */
+function splitVillage(key) {
+  const m = /^с\. ([^,]+), (.+)$/.exec(key);
+  return m ? { village: m[1], street: m[2] } : { village: null, street: key };
+}
+const streetBare = (s) => splitVillage(s).street.replace(/^(вул|пров|просп|бульв|пл|туп|проїзд|мкр|в'їзд|шосе|узвіз|майдан)\.?\s+/i, '');
 function houseCmp(a, b) {
   const na = parseInt(a, 10), nb = parseInt(b, 10);
   if (Number.isNaN(na) !== Number.isNaN(nb)) return Number.isNaN(na) ? 1 : -1;
@@ -1249,7 +1254,9 @@ if (VISICOM_KEY) $('visicom-credit').hidden = false;
 
 async function geocode(street, house) {
   if (!VISICOM_KEY) return null;
-  const text = `Бориспіль, ${street}, ${house}`;
+  const { village, street: bareStreet } = splitVillage(street);
+  const place = village || 'Бориспіль';
+  const text = `${village ? 'Бориспільський район, ' : ''}${place}, ${bareStreet}, ${house}`;
   if (geoCache.has(text)) return geoCache.get(text);
   let result = null;
   try {
@@ -1262,9 +1269,13 @@ async function geocode(street, house) {
     for (const f of feats) {
       const props = Object.values(f.properties || {}).filter((v) => typeof v === 'string').join(' ');
       const c = f.geo_centroid?.coordinates || (f.geometry?.type === 'Point' ? f.geometry.coordinates : null);
-      if (!c || f.properties?.settlement !== 'Бориспіль' && !/Борисп/i.test(props)) continue;
+      if (!c) continue;
+      if (village) {
+        // Same-named villages exist elsewhere: keep to the hromada's area.
+        if (f.properties?.settlement !== village || c[1] < 50.18 || c[1] > 50.48 || c[0] < 30.88 || c[0] > 31.23) continue;
+      } else if (f.properties?.settlement !== 'Бориспіль' && !/Борисп/i.test(props)) continue;
       if (f.properties?.name && norm(f.properties.name) !== wantHouse) continue;
-      if (f.properties?.street && !sameStreet(street, f.properties.street)) continue;
+      if (f.properties?.street && !sameStreet(bareStreet, f.properties.street)) continue;
       result = { lat: c[1], lng: c[0] };
       break;
     }
@@ -1331,7 +1342,9 @@ function matchStreets(tokens) {
     }
     if (ok) scored.push({ s, score });
   }
-  return scored.sort((a, b) => b.score - a.score || streetBare(a.s).localeCompare(streetBare(b.s), 'uk')).slice(0, 8).map((x) => x.s);
+  // On equal scores city streets go first, then villages.
+  const vil = (x) => (splitVillage(x).village ? 1 : 0);
+  return scored.sort((a, b) => b.score - a.score || vil(a.s) - vil(b.s) || streetBare(a.s).localeCompare(streetBare(b.s), 'uk')).slice(0, 8).map((x) => x.s);
 }
 
 function houseList(street, prefix) {
@@ -1752,12 +1765,15 @@ function groupVerdicts() {
 
 /** Latest Telegram emergency post (last TG_MIN minutes) about one of these groups or this street. */
 function tgSignal(groups, street) {
+  // Telegram channels write about the city: a village street only counts when the village is named too.
+  const village = street ? splitVillage(street).village : null;
   const bare = street ? streetBare(street).toLowerCase() : '';
   const since = Date.now() - TG_MIN * 60000;
   for (const p of state.live?.posts || []) {
     if (p.kind !== 'emergency' || new Date(p.date) < since) continue;
     const text = String(p.text || '').toLowerCase();
-    if ((p.groups || []).some((g) => groups.includes(g)) || (bare.length >= 4 && text.includes(bare))) return p;
+    const named = bare.length >= 4 && text.includes(bare) && (!village || text.includes(village.toLowerCase().slice(0, 5)));
+    if ((p.groups || []).some((g) => groups.includes(g)) || named) return p;
   }
   return null;
 }
@@ -2024,6 +2040,15 @@ async function loadSchedule() {
   return null;
 }
 
+function villagesLine(v) {
+  if (!v) return '';
+  const list = Object.values(v);
+  const sum = (k) => list.reduce((n, x) => n + (x[k] || 0), 0);
+  const merged = Object.entries(v).filter(([, x]) => x.merged).map(([n]) => n);
+  return `\nСела громади (${list.length}): адрес ${sum('addresses')}, на карті ${sum('onMap')}, з них на будинку ${sum('buildings')}.`
+    + (merged.length ? ` ${merged.join(', ')}: лише в пошуку, бо ДТЕК об'єднує однойменні села.` : '');
+}
+
 function renderStatus() {
   const s = state.schedule, meta = state.meta;
   const fmt = (iso) => (iso ? new Date(iso).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', dateStyle: 'short', timeStyle: 'short' }) : '—');
@@ -2031,7 +2056,8 @@ function renderStatus() {
   $('status').textContent = `Черги по адресах оновлено: ${fmt(meta?.groupsUpdated)}\n`
     + `Графік ДТЕК оновлено: ${s?.fact?.update || '—'}${s?.from ? ` (джерело: ${s.from.replace('live:', '')})` : ''}\n`
     + (state.live ? `Оперативні дані зібрано: ${fmt(state.live.updated)}\n` : '')
-    + (st ? `Адрес ДТЕК: ${st.addresses}. Точно на будинку: ${st.exact + st.viaSlash}, приблизно: ${st.approxBuilding + st.approxPoint}, лише на лінії вулиці: ${st.onStreet}.` : '');
+    + (st ? `Адрес ДТЕК у Борисполі: ${st.addresses}. Точно на будинку: ${st.exact + st.viaSlash}, приблизно: ${st.approxBuilding + st.approxPoint}, лише на лінії вулиці: ${st.onStreet}.` : '')
+    + villagesLine(meta?.villages);
   renderSources();
   const att = s?.attention?.text;
   $('notice').hidden = !att;

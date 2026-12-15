@@ -34,6 +34,10 @@ for (const v of VILLAGES) {
   const streets = bySettlement.get(v.dtek);
   if (!streets) continue;
   const centre = (osm.places || []).find((p) => p.name === v.name);
+  if (v.merged) {
+    villages[v.name] = { addresses: Object.values(streets).reduce((n, h) => n + Object.keys(h).length, 0), onMap: 0, buildings: 0, merged: true };
+    continue;
+  }
   const r = matchAddresses(subset(v.name), { streets }, {
     prefix: `${v.dtek}, `,
     ...(centre ? { center: [centre.lat, centre.lon] } : {}),
