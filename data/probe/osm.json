@@ -1,0 +1,422 @@
+{
+ "hromada": {
+  "error": "failed"
+ },
+ "places": {
+  "version": 0.6,
+  "generator": "Overpass API 0.7.62.11 87bfad18",
+  "osm3s": {
+   "timestamp_osm_base": "2026-12-15T09:52:58Z",
+   "timestamp_areas_base": "2026-12-15T02:46:50Z",
+   "copyright": "The data included in this document is from www.openstreetmap.org. The data is made available under ODbL."
+  },
+  "elements": [
+   {
+    "type": "node",
+    "id": 26150796,
+    "lat": 50.3512101,
+    "lon": 30.95077,
+    "tags": {
+     "alt_name:cs": "Borispol",
+     "katotth": "UA32040010010093209",
+     "koatuu": "3210500000",
+     "name": "Бориспіль",
+     "name:ar": "بوريسبيل",
+     "name:ba": "Борисполь",
+     "name:be": "Барыспіль",
+     "name:bg": "Бориспил",
+     "name:ce": "Борисполь",
+     "name:cs": "Boryspil",
+     "name:da": "Boryspil",
+     "name:de": "Boryspil",
+     "name:el": "Μπορίσπιλ",
+     "name:en": "Boryspil",
+     "name:eo": "Borispilo",
+     "name:es": "Borispol",
+     "name:et": "Borõspil",
+     "name:fa": "بوریسپیل",
+     "name:fi": "Boryspil",
+     "name:fr": "Boryspil",
+     "name:he": "בוריספיל",
+     "name:hr": "Borispilj",
+     "name:hu": "Boryspil",
+     "name:hy": "Բորիսպոլ",
+     "name:it": "Boryspil'",
+     "name:ja": "ボルィースピリ",
+     "name:ka": "ბორისპილი",
+     "name:ko": "보리스필",
+     "name:lt": "Boryspilis",
+     "name:lv": "Borispiļa",
+     "name:ml": "ബോറിസ്പിൽ",
+     "name:nb": "Boryspil",
+     "name:nl": "Boryspil",
+     "name:nn": "Boryspil",
+     "name:os": "Борисполь",
+     "name:pl": "Boryspol",
+     "name:prefix": "місто",
+     "name:pt": "Boryspil",
+     "name:ro": "Borîspil",
+     "name:ru": "Борисполь",
+     "name:sl": "Borispil",
+     "name:sr": "Бориспиљ",
+     "name:sv": "Boryspil",
+     "name:tr": "Boryspil",
+     "name:tt": "Борыспиль",
+     "name:uk": "Бориспіль",
+     "name:uz": "Borispol",
+     "name:vi": "Boryspil",
+     "name:zh": "鲍里斯波尔",
+     "place": "town",
+     "population": "58227",
+     "postal_code": "08300-08307",
+     "wikidata": "Q158910",
+     "wikipedia": "uk:Бориспіль"
+    }
+   },
+   {
+    "type": "node",
+    "id": 337522484,
+    "lat": 50.4065526,
+    "lon": 30.9608867,
+    "tags": {
+     "name": "Лозівка",
+     "name:uk": "Лозівка",
+     "place": "quarter",
+     "wikidata": "Q97183988",
+     "wikipedia": "uk:Лозівка (Бориспіль)"
+    }
+   },
+   {
+    "type": "node",
+    "id": 337522814,
+    "lat": 50.39017,
+    "lon": 30.96394,
+    "tags": {
+     "name": "Нестерівка",
+     "name:uk": "Нестерівка",
+     "place": "quarter",
+     "wikidata": "Q97279718",
+     "wikipedia": "uk:Несторівка (Бориспіль)"
+    }
+   },
+   {
+    "type": "node",
+    "id": 9404914843,
+    "lat": 50.3588968,
+    "lon": 30.9306121,
+    "tags": {
+     "name": "Соцмістечко",
+     "name:ru": "Соцгородок",
+     "name:uk": "Соцмістечко",
+     "place": "quarter",
+     "postal_code": "08302"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711750,
+    "lat": 50.3787647,
+    "lon": 30.9532928,
+    "tags": {
+     "name": "Промінь",
+     "name:uk": "Промінь",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711751,
+    "lat": 50.3725108,
+    "lon": 30.9620046,
+    "tags": {
+     "name": "Коломичівський",
+     "name:uk": "Коломичівський",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711752,
+    "lat": 50.3716623,
+    "lon": 30.9313631,
+    "tags": {
+     "name": "Княжицький",
+     "name:uk": "Княжицький",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711753,
+    "lat": 50.3665983,
+    "lon": 30.9292388,
+    "tags": {
+     "name": "Аеропортівський",
+     "name:uk": "Аеропортівський",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711754,
+    "lat": 50.3695409,
+    "lon": 30.944066,
+    "tags": {
+     "name": "Привокзальний",
+     "name:uk": "Привокзальний",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711755,
+    "lat": 50.3546888,
+    "lon": 30.9858334,
+    "tags": {
+     "name": "Бежівка",
+     "name:uk": "Бежівка",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711756,
+    "lat": 50.3449675,
+    "lon": 30.9951246,
+    "tags": {
+     "name": "Сині Балки",
+     "name:uk": "Сині Балки",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711757,
+    "lat": 50.3460287,
+    "lon": 30.9686243,
+    "tags": {
+     "name": "Левади",
+     "name:uk": "Левади",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711758,
+    "lat": 50.3357098,
+    "lon": 30.9779906,
+    "tags": {
+     "name": "Розвилка",
+     "name:uk": "Розвилка",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711760,
+    "lat": 50.3348332,
+    "lon": 30.9400964,
+    "tags": {
+     "name": "Дубечанський",
+     "name:uk": "Дубечанський",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711761,
+    "lat": 50.3448853,
+    "lon": 30.9316313,
+    "tags": {
+     "name": "Перемога",
+     "name:uk": "Перемога",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711762,
+    "lat": 50.3534293,
+    "lon": 30.9234666,
+    "tags": {
+     "name": "Стріла",
+     "name:uk": "Стріла",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711763,
+    "lat": 50.3483633,
+    "lon": 30.9431219,
+    "tags": {
+     "name": "Зоряний",
+     "name:uk": "Зоряний",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711764,
+    "lat": 50.3583441,
+    "lon": 30.957756,
+    "tags": {
+     "name": "Шевченківський",
+     "name:uk": "Шевченківський",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 10725711765,
+    "lat": 50.3412906,
+    "lon": 30.9532714,
+    "tags": {
+     "name": "Центральний",
+     "name:uk": "Центральний",
+     "place": "quarter"
+    }
+   },
+   {
+    "type": "node",
+    "id": 13707603015,
+    "lat": 50.361228,
+    "lon": 30.9366506,
+    "tags": {
+     "name": "Бермуд",
+     "name:en": "Bermud",
+     "name:uk": "Бермуд",
+     "place": "neighbourhood"
+    }
+   },
+   {
+    "type": "node",
+    "id": 13816052625,
+    "lat": 50.3369249,
+    "lon": 30.9527678,
+    "tags": {
+     "name": "Яма",
+     "name:uk": "Яма",
+     "place": "locality"
+    }
+   },
+   {
+    "type": "way",
+    "id": 140256457,
+    "bounds": {
+     "minlat": 50.3501635,
+     "minlon": 30.9495325,
+     "maxlat": 50.3521319,
+     "maxlon": 30.9524231
+    },
+    "tags": {
+     "place": "square"
+    }
+   },
+   {
+    "type": "relation",
+    "id": 1934961,
+    "bounds": {
+     "minlat": 50.3179493,
+     "minlon": 30.8988547,
+     "maxlat": 50.4135951,
+     "maxlon": 31.0076319
+    },
+    "tags": {
+     "admin_level": "9",
+     "alt_name:cs": "Borispol",
+     "boundary": "administrative",
+     "koatuu": "3210500000",
+     "name": "Бориспіль",
+     "name:cs": "Boryspil",
+     "name:de": "Boryspil",
+     "name:en": "Boryspil",
+     "name:eo": "Borispilo",
+     "name:hr": "Borispilj",
+     "name:pl": "Boryspol",
+     "name:ru": "Борисполь",
+     "name:uk": "Бориспіль",
+     "place": "town",
+     "population": "60821",
+     "type": "boundary",
+     "wikidata": "Q158910",
+     "wikipedia": "uk:Бориспіль"
+    }
+   },
+   {
+    "type": "relation",
+    "id": 11900985,
+    "bounds": {
+     "minlat": 49.8433268,
+     "minlon": 30.6113333,
+     "maxlat": 50.4829489,
+     "maxlon": 32.1610264
+    },
+    "tags": {
+     "admin_level": "6",
+     "alt_name:ko": "보리스필 군",
+     "boundary": "administrative",
+     "katotth": "UA32040000000054694",
+     "koatuu": "3220800000",
+     "name": "Бориспільський район",
+     "name:cs": "Boryspilský rajón",
+     "name:de": "Rajon Boryspil",
+     "name:en": "Boryspil Raion",
+     "name:hr": "Borispiljski rajon",
+     "name:ko": "보르스필 군",
+     "name:pl": "Rejon boryspolski",
+     "name:ru": "Бориспольский район",
+     "name:uk": "Бориспільський район",
+     "place": "district",
+     "type": "boundary",
+     "wikidata": "Q103821182",
+     "wikipedia": "uk:Бориспільський район"
+    }
+   },
+   {
+    "type": "relation",
+    "id": 12341622,
+    "bounds": {
+     "minlat": 50.1843869,
+     "minlon": 30.8881581,
+     "maxlat": 50.4775745,
+     "maxlon": 31.2247273
+    },
+    "tags": {
+     "admin_level": "7",
+     "boundary": "administrative",
+     "katotth": "UA32040010000010116",
+     "name": "Бориспільська міська громада",
+     "name:uk": "Бориспільська міська громада",
+     "place": "municipality",
+     "type": "boundary",
+     "wikidata": "Q104786088",
+     "wikipedia": "uk:Бориспільська міська громада"
+    }
+   },
+   {
+    "type": "relation",
+    "id": 13653432,
+    "bounds": {
+     "minlat": 50.3547572,
+     "minlon": 30.926073,
+     "maxlat": 50.3626993,
+     "maxlon": 30.9353756
+    },
+    "tags": {
+     "boundary": "place",
+     "name": "Соцмістечко",
+     "name:ru": "Соцгородок",
+     "name:uk": "Соцмістечко",
+     "place": "quarter",
+     "type": "boundary"
+    }
+   }
+  ]
+ },
+ "bounds": {
+  "error": "failed"
+ },
+ "buildingCounts": {},
+ "buildingsTotal": 0
+}
