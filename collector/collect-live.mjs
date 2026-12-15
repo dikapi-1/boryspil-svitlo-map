@@ -6,20 +6,25 @@
 //  3. Posts from public Telegram channels about electricity (t.me/s web preview, no account).
 //     The ElectroNews daily forecast is parsed and compared with the DTEK schedule.
 //  4. Schedule changes: the new DTEK schedule is compared with the previous live.json.
+//  5. Outage history (<out>/outage-history.json): the outages of this scan laid over the previous
+//     history (lib/outage-history.mjs). Without a previous history it starts from the seed file.
 //
 // Each source can fail on its own; the file then says which source failed and keeps the rest.
 //
-// Usage: node collector/collect-live.mjs [--out DIR] [--prev FILE] [--no-dtek] [--limit N]
+// Usage: node collector/collect-live.mjs [--out DIR] [--prev FILE] [--prev-history FILE] [--no-dtek] [--limit N]
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { TELEGRAM, OUTAGE_DATA_UA } from './sources.mjs';
 import { parsePreview, classify, mentionedGroups, parseForecast, forecastDate } from '../lib/telegram.mjs';
 import { pickSchedule, scheduleChanges, trimChanges, outageItems, crossCheck } from '../lib/live.mjs';
+import { applyScan } from '../lib/outage-history.mjs';
 
 const arg = (name, def) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : def; };
 const OUT_DIR = path.resolve(arg('--out', 'live'));
 const PREV = arg('--prev', path.join(OUT_DIR, 'live.json'));
+const PREV_HISTORY = arg('--prev-history', path.join(OUT_DIR, 'outage-history.json'));
+const SEED_HISTORY = 'data/outage-history-seed.json';
 const NO_DTEK = process.argv.includes('--no-dtek');
 const LIMIT = Number(arg('--limit', Infinity));
 const DELAY_MS = Number(process.env.DELAY_MS || 800);
@@ -113,6 +118,7 @@ async function dtek() {
     const streets = (inline.streets?.[CITY] || []).slice(0, LIMIT);
     const raw = {};
     let failed = 0;
+    const unread = [];
     for (const s of streets) {
       let ok = false;
       for (let attempt = 1; attempt <= 2 && !ok; attempt++) {
@@ -121,12 +127,13 @@ async function dtek() {
           if (attempt === 1) page = await openPage(browser).catch(() => page);
         }
       }
-      if (!ok) failed++;
+      if (!ok) { failed++; unread.push(s); }
       await page.waitForTimeout(DELAY_MS);
     }
     // A mostly failed scan says nothing reliable about outages.
     if (streets.length && failed < streets.length * 0.2) {
-      outages = outageItems(raw);
+      // Streets that did not answer: the outage history keeps their outages as they were.
+      outages = { ...outageItems(raw), ...(unread.length ? { failed: unread } : {}) };
       mark('dtek-outages', { ok: true, name: 'ДТЕК КРЕМ, відключення за адресами', url: PAGE_URL, streets: streets.length, failed });
     } else {
       mark('dtek-outages', { ok: false, name: 'ДТЕК КРЕМ, відключення за адресами', url: PAGE_URL, error: `не відповіли ${failed} з ${streets.length} вулиць` });
@@ -181,6 +188,17 @@ async function main() {
   };
   await fs.mkdir(OUT_DIR, { recursive: true });
   await fs.writeFile(path.join(OUT_DIR, 'live.json'), JSON.stringify(live));
+
+  // Outage history. A scan of only a few streets (--limit) would close every other outage.
+  if (LIMIT === Infinity) {
+    const readJson = (f) => fs.readFile(f, 'utf8').then(JSON.parse).catch(() => null);
+    const before = (await readJson(PREV_HISTORY)) || (await readJson(SEED_HISTORY));
+    const history = applyScan(before, site.outages ? outages : null);
+    await fs.writeFile(path.join(OUT_DIR, 'outage-history.json'), JSON.stringify(history));
+    const open = history.events.filter((e) => e.end == null).reduce((n, e) => n + e.h.length, 0);
+    console.log(`Outage history: ${history.scans} scans since ${history.since ? new Date(history.since * 60000).toISOString() : '—'}, `
+      + `${history.events.length} entries, ${open} houses with an outage now${before ? '' : ' (new history)'}`);
+  }
   const n = outages?.items.reduce((s, x) => s + x.h.length, 0) || 0;
   console.log(`Schedule from ${schedule?.from || '—'} (${schedule?.fact?.update || '—'}), ${fresh.length} new changes, `
     + `${n} houses with an outage now, ${tg.posts.length} posts, forecasts: ${tg.forecasts.map((f) => f.date).join(', ') || '—'}`);

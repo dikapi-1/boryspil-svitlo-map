@@ -838,10 +838,9 @@ function townAverage(n) {
   return cnt ? sum / cnt : null;
 }
 
-function statsPart(groups) {
+function statsPart(groups, sel) {
   const H = state.history;
-  if (!H?.days) return '';
-  const blocks = groups.slice(0, 3).map((g) => {
+  const blocks = !H?.days ? '' : groups.slice(0, 3).map((g) => {
     const week = pastTotals(g, 7), month = pastTotals(g, 30);
     if (!week.days && !month.days) return '';
     // Last 14 days and today: bars of hours off (solid) and possible outages (light).
@@ -866,10 +865,93 @@ function statsPart(groups) {
       ${month.days > week.days ? ` За ${month.days} ${dayWordN(month.days)}: ${fmtH(month.off)} год.` : ''}</div>
     </div>`;
   }).join('');
-  if (!blocks) return '';
-  const head = (() => { const w = pastTotals(groups[0], 7); return w.days ? `за ${w.days} ${dayWordN(w.days)} ${fmtH(w.off)} год без світла` : ''; })();
+  const hist = sel?.kind === 'addr' ? outageHistoryPart(sel) : null;
+  if (!blocks && !hist) return '';
+  const w = blocks ? pastTotals(groups[0], 7) : null;
+  const head = [w?.days ? `за ${w.days} ${dayWordN(w.days)} ${fmtH(w.off)} год без світла` : '', hist?.head || ''].filter(Boolean).join(', ');
   return `<details class="fold stats" data-sec="stats"${isOpen('stats')}><summary>📊 Статистика відключень <span>${head}</span></summary>
-    ${blocks}<div class="small">За графіком ДТЕК: години, коли світла немає (темне) і коли можливе відключення (світле). Дні до 12.12 взято з щоденних прогнозів каналу ElectroNews Бориспіль, які переписують графік ДТЕК.</div></details>`;
+    ${hist?.html || ''}
+    ${blocks ? `${hist ? '<div class="small out-title"><b>Години без світла за графіком</b></div>' : ''}${blocks}<div class="small">За графіком ДТЕК: години, коли світла немає (темне) і коли можливе відключення (світле). Дні до 12.12 взято з щоденних прогнозів каналу ElectroNews Бориспіль, які переписують графік ДТЕК.</div>` : ''}</details>`;
+}
+
+/* ---------- history of outages outside the schedule at one address ---------- */
+
+// Collected with the live data (lib/outage-history.mjs): every outage the DTEK address form listed
+// apart from the hourly schedule, with its start and (estimated) end. Times are minutes since 1970.
+const OUTAGE_HISTORY_URL = 'https://raw.githubusercontent.com/dikapi-1/boryspil-svitlo-map/live-data/outage-history.json';
+const outHist = { data: null, loading: false, at: 0 };
+
+/** Loads the history the first time an address is shown, and again when it is over 15 minutes old. */
+function needOutageHistory() {
+  if (outHist.loading || Date.now() - outHist.at < 15 * 60000) return;
+  outHist.loading = true;
+  fetch(`${OUTAGE_HISTORY_URL}?t=${Math.floor(Date.now() / 60000)}`, { cache: 'no-cache' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (j?.v === 1) outHist.data = j; })
+    .catch(() => {})
+    .finally(() => { outHist.loading = false; outHist.at = Date.now(); if (state.sel?.kind === 'addr') renderCards(); });
+}
+
+const minToDate = (m) => new Date(m * 60000);
+function fmtDur(min) {
+  const h = Math.floor(min / 60), m = Math.round(min % 60);
+  return h ? `${h} год${m ? ` ${m} хв` : ''}` : `${m} хв`;
+}
+const timesWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'раз' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'рази' : 'разів');
+const shortDate = (d) => { const k = kyivParts(d).date; return `${k.slice(8, 10)}.${k.slice(5, 7)}`; };
+
+/** The address's outages outside the schedule, newest first (see addressEvents in lib/outage-history.mjs). */
+function addressOutages(street, house) {
+  const H = outHist.data;
+  if (!H) return [];
+  const now = Date.now() / 60000;
+  const out = [];
+  for (const e of H.events) {
+    if (e.s !== street || !e.h.includes(house)) continue;
+    const start = e.from ?? e.first;
+    const ongoing = e.end == null;
+    const end = ongoing ? Math.max(now, start) : e.end;
+    out.push({ reason: H.reasons[e.r] || 'Відключення', start, end, ongoing, minutes: Math.max(0, end - start), expected: e.to });
+  }
+  return out.sort((a, b) => b.start - a.start);
+}
+
+/** { head, html } for the statistics fold, or null while the history is not loaded. */
+function outageHistoryPart(sel) {
+  const title = '<div class="small out-title"><b>⚠ Відключення поза графіком за цією адресою</b></div>';
+  if (/^с\. /.test(sel.street || '')) {
+    return { head: '', html: `<div class="stat">${title}<div class="periods">Для сіл громади аварійні відключення за адресами поки не збираються.</div></div>` };
+  }
+  needOutageHistory();
+  const H = outHist.data;
+  if (!H) return outHist.loading ? { head: '', html: `<div class="stat">${title}<div class="periods">Завантаження…</div></div>` } : null;
+  const list = addressOutages(sel.street, sel.house);
+  const since = minToDate(H.since);
+  const sinceText = `${shortDate(since)}.${kyivParts(since).date.slice(0, 4)}`;
+  const monthAgo = Date.now() / 60000 - 30 * 1440;
+  const recent = list.filter((e) => e.start >= monthAgo);
+  const period = H.since > monthAgo ? `З ${sinceText}` : 'За 30 днів';
+  const total = recent.reduce((n, e) => n + e.minutes, 0);
+  const longest = recent.reduce((n, e) => Math.max(n, e.minutes), 0);
+  const summary = recent.length
+    ? `${period}: <b>${recent.length} ${timesWord(recent.length)}</b>, разом <b>${fmtDur(total)}</b> без світла${recent.length > 1 ? `, найдовше ${fmtDur(longest)}` : ''}.`
+    : `${period} відключень поза графіком за цією адресою не було.`;
+  const rows = list.slice(0, 6).map((e) => {
+    const a = minToDate(e.start), b = minToDate(e.end);
+    const sameDay = kyivParts(a).date === kyivParts(b).date;
+    const span = e.ongoing
+      ? `${shortDate(a)}, з ${clock(a)} <span class="ongoing">триває${e.expected ? `, до ~${when(minToDate(e.expected).toISOString())}` : ''}</span>`
+      : `${shortDate(a)}, ${clock(a)}–${sameDay ? '' : `${shortDate(b)} `}${clock(b)}`;
+    const kind = isEmergency(e.reason) ? '' : ` <span class="meta">${escapeHtml(e.reason.toLowerCase())}</span>`;
+    return `<li${e.ongoing ? ' class="now"' : ''}><span>${span}${kind}</span><b>${fmtDur(e.minutes)}</b></li>`;
+  }).join('');
+  const more = list.length > 6 ? `<div class="small">і ще ${list.length - 6} раніше</div>` : '';
+  return {
+    head: recent.length ? `аварій: ${recent.length}` : '',
+    html: `<div class="stat">${title}<div class="periods">${summary}</div>
+      ${rows ? `<ul class="out-list">${rows}</ul>${more}` : ''}
+      <div class="small">За даними сайту ДТЕК для цієї адреси, які перевіряються кожні ~30 хв з ${sinceText}. ДТЕК не повідомляє, коли світло дали насправді, тож кінець приблизний: коли відключення зникло з сайту ДТЕК (зазвичай ±30 хв).</div></div>`,
+  };
 }
 
 function schedulePart(groups) {
@@ -920,7 +1002,7 @@ function placeCard(sel) {
     ${residentsBlock(sel)}
     ${groups.length ? liveNotes(groups) : ''}
     ${notifyBlock(sel)}
-    ${groups.length ? statsPart(groups) : ''}
+    ${groups.length ? statsPart(groups, sel) : ''}
     ${notes}
     ${sel.osm || ''}
   </article>`;
