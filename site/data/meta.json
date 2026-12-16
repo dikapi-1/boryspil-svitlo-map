@@ -1,25 +1,25 @@
 {
- "groupsUpdated": "2026-12-15T22:12:10.640Z",
- "osmUpdated": "2026-12-15T22:20:09.696Z",
- "built": "2026-12-15T22:20:52.454Z",
+ "groupsUpdated": "2026-12-16T01:12:03.611Z",
+ "osmUpdated": "2026-12-16T01:15:06.437Z",
+ "built": "2026-12-16T01:16:29.528Z",
  "stats": {
-  "addresses": 14251,
-  "noGroup": 2,
+  "addresses": 14155,
+  "noGroup": 17,
   "exact": 1454,
   "viaWikimapia": 613,
-  "viaSlash": 1805,
-  "approxBuilding": 1847,
-  "approxPoint": 1321,
+  "viaSlash": 1804,
+  "approxBuilding": 1845,
+  "approxPoint": 1323,
   "spreadBuilding": 0,
-  "onStreet": 7092,
+  "onStreet": 6982,
   "unplaced": 730,
   "streetsTotal": 488,
   "streetsFound": 383
  },
  "villages": {
   "Іванків": {
-   "addresses": 1386,
-   "onMap": 891,
+   "addresses": 1385,
+   "onMap": 858,
    "buildings": 26,
    "c": [
     31.0571,
@@ -27,7 +27,7 @@
    ]
   },
   "Глибоке": {
-   "addresses": 1513,
+   "addresses": 1507,
    "onMap": 988,
    "buildings": 120,
    "c": [
@@ -45,8 +45,8 @@
    ]
   },
   "Кучаків": {
-   "addresses": 584,
-   "onMap": 522,
+   "addresses": 569,
+   "onMap": 521,
    "buildings": 49,
    "c": [
     31.1203,
@@ -54,9 +54,9 @@
    ]
   },
   "Артемівка": {
-   "addresses": 334,
-   "onMap": 205,
-   "buildings": 52,
+   "addresses": 323,
+   "onMap": 204,
+   "buildings": 50,
    "c": [
     31.0769,
     50.3677
@@ -90,7 +90,7 @@
    ]
   },
   "Любарці": {
-   "addresses": 1223,
+   "addresses": 1229,
    "onMap": 812,
    "buildings": 9,
    "c": [
@@ -99,7 +99,7 @@
    ]
   },
   "Тарасівка": {
-   "addresses": 3740,
+   "addresses": 3700,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
