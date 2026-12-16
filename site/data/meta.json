@@ -1,17 +1,17 @@
 {
- "groupsUpdated": "2026-12-16T01:12:03.611Z",
- "osmUpdated": "2026-12-16T01:15:06.437Z",
- "built": "2026-12-16T01:16:29.528Z",
+ "groupsUpdated": "2026-12-16T13:58:56.781Z",
+ "osmUpdated": "2026-12-16T14:01:43.149Z",
+ "built": "2026-12-16T14:02:39.289Z",
  "stats": {
-  "addresses": 14155,
-  "noGroup": 17,
-  "exact": 1454,
+  "addresses": 14149,
+  "noGroup": 0,
+  "exact": 1456,
   "viaWikimapia": 613,
   "viaSlash": 1804,
   "approxBuilding": 1845,
   "approxPoint": 1323,
   "spreadBuilding": 0,
-  "onStreet": 6982,
+  "onStreet": 6991,
   "unplaced": 730,
   "streetsTotal": 488,
   "streetsFound": 383
@@ -19,7 +19,7 @@
  "villages": {
   "Іванків": {
    "addresses": 1385,
-   "onMap": 858,
+   "onMap": 890,
    "buildings": 26,
    "c": [
     31.0571,
@@ -27,8 +27,8 @@
    ]
   },
   "Глибоке": {
-   "addresses": 1507,
-   "onMap": 988,
+   "addresses": 1510,
+   "onMap": 989,
    "buildings": 120,
    "c": [
     30.9386,
@@ -91,7 +91,7 @@
   },
   "Любарці": {
    "addresses": 1229,
-   "onMap": 812,
+   "onMap": 813,
    "buildings": 9,
    "c": [
     31.1607,
@@ -99,7 +99,7 @@
    ]
   },
   "Тарасівка": {
-   "addresses": 3700,
+   "addresses": 4230,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
@@ -109,8 +109,8 @@
    ]
   },
   "Рогозів": {
-   "addresses": 1374,
-   "onMap": 1285,
+   "addresses": 1383,
+   "onMap": 1294,
    "buildings": 281,
    "c": [
     31.055,
