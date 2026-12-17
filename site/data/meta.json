@@ -1,15 +1,15 @@
 {
- "groupsUpdated": "2026-12-17T09:00:18.307Z",
- "osmUpdated": "2026-12-17T09:03:31.451Z",
- "built": "2026-12-17T09:04:27.317Z",
+ "groupsUpdated": "2026-12-17T11:44:38.058Z",
+ "osmUpdated": "2026-12-17T11:48:38.055Z",
+ "built": "2026-12-17T11:49:32.984Z",
  "stats": {
-  "addresses": 14250,
-  "noGroup": 57,
-  "exact": 1461,
+  "addresses": 14203,
+  "noGroup": 15,
+  "exact": 1456,
   "viaWikimapia": 613,
   "viaSlash": 1803,
-  "approxBuilding": 1846,
-  "approxPoint": 1322,
+  "approxBuilding": 1845,
+  "approxPoint": 1323,
   "spreadBuilding": 0,
   "onStreet": 7031,
   "unplaced": 730,
@@ -18,7 +18,7 @@
  },
  "villages": {
   "Іванків": {
-   "addresses": 1389,
+   "addresses": 1388,
    "onMap": 861,
    "buildings": 26,
    "c": [
@@ -27,7 +27,7 @@
    ]
   },
   "Глибоке": {
-   "addresses": 1577,
+   "addresses": 1583,
    "onMap": 989,
    "buildings": 120,
    "c": [
@@ -45,8 +45,8 @@
    ]
   },
   "Кучаків": {
-   "addresses": 569,
-   "onMap": 521,
+   "addresses": 584,
+   "onMap": 522,
    "buildings": 49,
    "c": [
     31.1203,
@@ -54,17 +54,17 @@
    ]
   },
   "Артемівка": {
-   "addresses": 323,
-   "onMap": 204,
-   "buildings": 50,
+   "addresses": 324,
+   "onMap": 205,
+   "buildings": 52,
    "c": [
     31.0769,
     50.3677
    ]
   },
   "Лебедин": {
-   "addresses": 417,
-   "onMap": 289,
+   "addresses": 418,
+   "onMap": 290,
    "buildings": 12,
    "c": [
     31.1486,
@@ -99,7 +99,7 @@
    ]
   },
   "Тарасівка": {
-   "addresses": 4177,
+   "addresses": 3990,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
