@@ -1,24 +1,24 @@
 {
- "groupsUpdated": "2026-12-18T11:17:17.859Z",
- "osmUpdated": "2026-12-18T11:19:58.996Z",
- "built": "2026-12-18T11:20:54.637Z",
+ "groupsUpdated": "2026-12-19T08:47:38.847Z",
+ "osmUpdated": "2026-12-19T08:51:18.922Z",
+ "built": "2026-12-19T08:52:14.272Z",
  "stats": {
-  "addresses": 14290,
-  "noGroup": 2,
-  "exact": 1459,
-  "viaWikimapia": 613,
-  "viaSlash": 1804,
-  "approxBuilding": 1847,
-  "approxPoint": 1322,
+  "addresses": 13198,
+  "noGroup": 20,
+  "exact": 1335,
+  "viaWikimapia": 602,
+  "viaSlash": 1715,
+  "approxBuilding": 1717,
+  "approxPoint": 1140,
   "spreadBuilding": 0,
-  "onStreet": 7126,
-  "unplaced": 730,
-  "streetsTotal": 488,
-  "streetsFound": 383
+  "onStreet": 6667,
+  "unplaced": 604,
+  "streetsTotal": 461,
+  "streetsFound": 361
  },
  "villages": {
   "Іванків": {
-   "addresses": 1383,
+   "addresses": 1353,
    "onMap": 859,
    "buildings": 26,
    "c": [
@@ -27,7 +27,7 @@
    ]
   },
   "Глибоке": {
-   "addresses": 1513,
+   "addresses": 1507,
    "onMap": 988,
    "buildings": 120,
    "c": [
@@ -36,7 +36,7 @@
    ]
   },
   "Городище": {
-   "addresses": 333,
+   "addresses": 332,
    "onMap": 205,
    "buildings": 0,
    "c": [
@@ -45,8 +45,8 @@
    ]
   },
   "Кучаків": {
-   "addresses": 583,
-   "onMap": 522,
+   "addresses": 568,
+   "onMap": 521,
    "buildings": 49,
    "c": [
     31.1203,
@@ -54,17 +54,17 @@
    ]
   },
   "Артемівка": {
-   "addresses": 334,
-   "onMap": 205,
-   "buildings": 52,
+   "addresses": 327,
+   "onMap": 204,
+   "buildings": 50,
    "c": [
     31.0769,
     50.3677
    ]
   },
   "Лебедин": {
-   "addresses": 420,
-   "onMap": 290,
+   "addresses": 417,
+   "onMap": 289,
    "buildings": 12,
    "c": [
     31.1486,
@@ -72,7 +72,7 @@
    ]
   },
   "Мала Стариця": {
-   "addresses": 155,
+   "addresses": 193,
    "onMap": 0,
    "buildings": 0,
    "c": [
@@ -81,7 +81,7 @@
    ]
   },
   "Сулимівка": {
-   "addresses": 739,
+   "addresses": 736,
    "onMap": 162,
    "buildings": 91,
    "c": [
@@ -99,7 +99,7 @@
    ]
   },
   "Тарасівка": {
-   "addresses": 4299,
+   "addresses": 3658,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
@@ -128,7 +128,7 @@
   },
   "Сеньківка": {
    "addresses": 674,
-   "onMap": 543,
+   "onMap": 532,
    "buildings": 378,
    "c": [
     31.0835,
@@ -164,7 +164,7 @@
    ]
   },
   "Григорівка": {
-   "addresses": 862,
+   "addresses": 854,
    "onMap": 0,
    "buildings": 0,
    "merged": true,
