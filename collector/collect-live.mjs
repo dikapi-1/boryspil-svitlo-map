@@ -29,13 +29,21 @@ const NO_DTEK = process.argv.includes('--no-dtek');
 const LIMIT = Number(arg('--limit', Infinity));
 const DELAY_MS = Number(process.env.DELAY_MS || 800);
 const POST_HOURS = 48; // keep Telegram posts this recent
+// The job has 25 minutes; the address scan normally takes ~8. Past this budget, or after this many
+// streets in a row without an answer, the scan stops and the run publishes what it has.
+const DTEK_BUDGET_MIN = Number(process.env.DTEK_BUDGET_MIN || 15);
+const MAX_FAILS_IN_A_ROW = 5;
+const FETCH_TIMEOUT_MS = 30000;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const sources = {}; // name -> { ok, at, error?, ... } shown on the site
 const mark = (name, info) => { sources[name] = { at: new Date().toISOString(), ...info }; };
 
 async function getText(url) {
-  const r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'uk-UA,uk;q=0.9' } });
+  const r = await fetch(url, {
+    headers: { 'User-Agent': UA, 'Accept-Language': 'uk-UA,uk;q=0.9' },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.text();
 }
@@ -108,35 +116,50 @@ async function dtek() {
   const { chromium } = await import('playwright');
   const { openPage, readInline, fetchStreetRaw, CITY, PAGE_URL } = await import('../lib/dtek.mjs');
   const browser = await chromium.launch({ headless: true });
+  const started = Date.now();
   let schedule = null, outages = null;
+  // A new page when the old one stops answering (the session may have expired); the old one is closed.
+  const reopen = async (old) => {
+    const fresh = await openPage(browser, { attempts: 1 }).catch(() => null);
+    if (!fresh) return old;
+    await old.context().close().catch(() => {});
+    return fresh;
+  };
   try {
-    let page = await openPage(browser);
+    let page = await openPage(browser, { attempts: 2 });
     const inline = await readInline(page);
     if (inline.fact && inline.preset) schedule = { name: 'ДТЕК КРЕМ', fact: inline.fact, preset: inline.preset };
     mark('dtek-schedule', { ok: !!schedule, name: 'Сайт ДТЕК КРЕМ', url: PAGE_URL, update: inline.fact?.update || null });
 
     const streets = (inline.streets?.[CITY] || []).slice(0, LIMIT);
     const raw = {};
-    let failed = 0;
+    let failed = 0, inARow = 0, stopped = null;
     const unread = [];
+    const deadline = started + DTEK_BUDGET_MIN * 60000;
     for (const s of streets) {
+      // When DTEK stops answering (it sometimes blocks GitHub's servers for hours), stop early so
+      // that the rest of live.json (schedule, Telegram, history) is still published this run.
+      if (!stopped && inARow >= MAX_FAILS_IN_A_ROW) stopped = `${inARow} вулиць поспіль не відповіли`;
+      if (!stopped && Date.now() > deadline) stopped = `не встигли за ${DTEK_BUDGET_MIN} хв`;
+      if (stopped) { failed++; unread.push(s); continue; }
       let ok = false;
       for (let attempt = 1; attempt <= 2 && !ok; attempt++) {
         try { raw[s] = await fetchStreetRaw(page, s); ok = true; } catch (e) {
           await page.waitForTimeout(4000 * attempt);
-          if (attempt === 1) page = await openPage(browser).catch(() => page);
+          if (attempt === 1) page = await reopen(page);
         }
       }
-      if (!ok) { failed++; unread.push(s); }
+      if (ok) inARow = 0; else { failed++; inARow++; unread.push(s); }
       await page.waitForTimeout(DELAY_MS);
     }
+    if (stopped) console.warn(`DTEK: scan stopped (${stopped}), ${failed} of ${streets.length} streets not read`);
     // A mostly failed scan says nothing reliable about outages.
     if (streets.length && failed < streets.length * 0.2) {
       // Streets that did not answer: the outage history keeps their outages as they were.
       outages = { ...outageItems(raw), ...(unread.length ? { failed: unread } : {}) };
       mark('dtek-outages', { ok: true, name: 'ДТЕК КРЕМ, відключення за адресами', url: PAGE_URL, streets: streets.length, failed });
     } else {
-      mark('dtek-outages', { ok: false, name: 'ДТЕК КРЕМ, відключення за адресами', url: PAGE_URL, error: `не відповіли ${failed} з ${streets.length} вулиць` });
+      mark('dtek-outages', { ok: false, name: 'ДТЕК КРЕМ, відключення за адресами', url: PAGE_URL, error: `не відповіли ${failed} з ${streets.length} вулиць${stopped ? ` (${stopped})` : ''}` });
     }
   } catch (e) {
     console.warn(`DTEK: ${e.message}`);
