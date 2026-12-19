@@ -1,4 +1,6 @@
-// Keeps site/data/history.json: hours without power per group per day, by the DTEK schedule.
+// Keeps site/data/history.json: hours without power per group per day, by the DTEK schedule,
+// and the day's half hours ("s": 48 characters per group, see daySlotString in lib/history.mjs),
+// which the site needs to tell emergency outages outside the schedule from scheduled ones.
 //
 // Today and tomorrow come from the current schedule (site/data/schedule.json, written by the nightly
 // collection) and are marked partial: the schedule can still change. Past days are taken from the
@@ -11,7 +13,7 @@
 // Usage: node collector/history.mjs [--days 100]   (GITHUB_TOKEN raises the GitHub API limit)
 
 import fs from 'node:fs/promises';
-import { daySummary, factDay, kyivDate, kyivDayEnd, kyivDayStart, forecastSummary, saysNoOutages, bestForecasts } from '../lib/history.mjs';
+import { daySummary, daySlots, forecastSlots, factDay, kyivDate, kyivDayEnd, kyivDayStart, forecastSummary, saysNoOutages, bestForecasts } from '../lib/history.mjs';
 import { parsePreview, parseForecast, forecastDate } from '../lib/telegram.mjs';
 
 const FILE = 'site/data/history.json';
@@ -23,6 +25,7 @@ const MAX_FETCH = 110;
 const TG_CHANNEL = 'electronewsboryspil';
 const TG_MAX_PAGES = 150; // about 20 posts a page
 const RETRY_MISSING_DAYS = 14; // days without data are looked up again for this long
+const SLOTS_DAYS = 40; // how far back days without half-hour slots are fetched again
 const headers = { 'User-Agent': 'boryspil-svitlo-map', Accept: 'application/vnd.github+json', ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) };
 
 async function json(url, h = headers) {
@@ -71,7 +74,7 @@ async function telegramForecasts(oldest) {
 function fromTelegram(post) {
   if (!post) return { missing: true };
   const g = forecastSummary(post.groups);
-  if (g) return { g, src: 'tg', url: post.url };
+  if (g) return { g, s: forecastSlots(post.groups), src: 'tg', url: post.url };
   if (!Object.keys(post.groups).length && saysNoOutages(post.text)) return { g: {}, none: true, src: 'tg', url: post.url };
   return { missing: true };
 }
@@ -85,7 +88,7 @@ async function main() {
   for (const offset of [0, 1]) {
     const date = kyivDate(now, offset);
     const day = factDay(current?.fact, date);
-    if (day) history.days[date] = { g: daySummary(day), partial: true };
+    if (day) history.days[date] = { g: daySummary(day), s: daySlots(day), partial: true };
   }
 
   // Past days, newest first.
@@ -94,16 +97,19 @@ async function main() {
   for (let i = 1; i <= DAYS && fetched < MAX_FETCH; i++) {
     const date = kyivDate(now, -i);
     const have = history.days[date];
-    if (have && !have.partial && !(have.missing && i <= RETRY_MISSING_DAYS)) continue;
+    // Days stored before the half-hour slots were kept get them once, from the mirror or else from
+    // the ElectroNews forecast; the totals already stored are kept.
+    const noSlots = have?.g && !have.none && !have.s && have.src !== 'tg' && !have.noSlots && i <= SLOTS_DAYS;
+    if (have && !have.partial && !(have.missing && i <= RETRY_MISSING_DAYS) && !noSlots) continue;
     fetched++;
     try {
       const s = await scheduleAtEndOf(date);
       const day = s && factDay(s.schedule.fact, date);
-      if (day) history.days[date] = { g: daySummary(day) };
+      if (day) history.days[date] = { g: daySummary(day), s: daySlots(day) };
       // The mirror's last version before that day's end is from an earlier day: the mirror lost that day.
       else if (!s || s.at < kyivDayStart(date)) needTelegram.push(date);
       // The mirror had a version that day but no schedule for it: no hourly outages were planned.
-      else history.days[date] = { g: {}, none: true };
+      else history.days[date] = noSlots ? { ...have, noSlots: true } : { g: {}, none: true };
     } catch (e) {
       console.warn(`${date}: ${e.message}`); // try again next run
       if (/HTTP 403|HTTP 429/.test(e.message)) break; // rate limited
@@ -113,7 +119,10 @@ async function main() {
   if (needTelegram.length) {
     try {
       const forecasts = await telegramForecasts(needTelegram[needTelegram.length - 1]);
-      for (const date of needTelegram) history.days[date] = fromTelegram(forecasts[date]);
+      for (const date of needTelegram) {
+        const t = fromTelegram(forecasts[date]), have = history.days[date];
+        history.days[date] = have?.g && !have.none && !have.missing ? { ...have, ...(t.s ? { s: t.s } : { noSlots: true }) } : t;
+      }
     } catch (e) {
       console.warn(`Telegram: ${e.message}`);
     }

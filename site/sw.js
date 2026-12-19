@@ -19,7 +19,7 @@ const MAX_TILES = 1500;
 const NET_TIMEOUT = 7000;
 
 const PRECACHE = [
-  './', 'style.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon.svg',
+  './', 'style.css', 'config.js', 'stats.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon.svg',
   'data/map.geojson', 'data/zones.geojson', 'data/groups.json', 'data/meta.json', 'data/schedule.json', 'data/history.json',
   'https://raw.githubusercontent.com/dikapi-1/boryspil-svitlo-map/live-data/live.json',
   'https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js',

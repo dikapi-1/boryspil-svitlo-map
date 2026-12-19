@@ -8,6 +8,7 @@
   --on: #2e9e4f;
   --on-soft: #c7e8d0;
   --off: #d64545;
+  --emerg: #9b3a8b;
   --maybe: #e8b400;
   --accent: #0a66d8;
   --radius: 14px;
@@ -308,11 +309,37 @@ h1, h2, h3 { margin: 0; }
 #legend .rtoggle input { margin: 2px 0 0; }
 
 /* ---------- statistics ---------- */
-.stat .bars { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; height: 64px; align-items: end; margin-top: 8px; }
+.stat .bars { display: grid; grid-template-columns: repeat(var(--n, 14), 1fr); gap: 3px; height: 64px; align-items: end; margin-top: 8px; }
 .stat .bar { position: relative; height: 100%; background: #f2f2f5; border-radius: 4px; overflow: hidden; display: flex; flex-direction: column-reverse; }
 .stat .bar i { display: block; width: 100%; flex: none; }
 .stat .bar .o { background: var(--off); order: 1; }
-.stat .bar .m { background: #f2cf5b; order: 2; }
+.stat .bar .m { background: #f2cf5b; order: 3; }
+.stat .bar .e { background: var(--emerg); order: 2; }
+.stats-top { display: flex; justify-content: flex-end; margin: 4px 0 2px; }
+.stat-total .big { font-size: 15px; }
+.stat-total .big b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.stat-split { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13.5px; }
+.stat-split li { position: relative; padding: 2px 0 2px 16px; }
+.stat-split li::before { content: ""; position: absolute; left: 0; top: 7px; width: 10px; height: 10px; border-radius: 3px; }
+.stat-split li.o::before { background: var(--off); }
+.stat-split li.e::before { background: var(--emerg); }
+.gcmp { list-style: none; margin: 6px 0 4px; padding: 0; }
+.gcmp button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 46px 1fr 34px; align-items: center; gap: 8px; padding: 2px 4px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.gcmp button:hover, .gcmp button:focus-visible { background: #f2f2f5; }
+.gcmp .gl { display: flex; align-items: center; gap: 5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gcmp .gl i { width: 9px; height: 9px; border-radius: 50%; background: var(--gc); }
+.gcmp .track { display: flex; height: 10px; background: #f2f2f5; border-radius: 5px; overflow: hidden; }
+.gcmp .track i { display: block; height: 100%; }
+.gcmp .track .o { background: var(--off); opacity: .55; }
+.gcmp .track .e { background: var(--emerg); }
+.gcmp .v { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.gcmp li.mine button { background: #fdecec; }
+.gcmp li.mine .track .o { opacity: 1; }
+.gcmp li.mine .v { color: var(--ink); font-weight: 700; }
+.street-top { margin: 6px 0 4px; padding-left: 20px; font-size: 13px; }
+.street-top li { padding: 3px 0; }
+.street-top li span { display: block; }
+.street-top .meta { color: var(--muted); font-size: 12.5px; }
 .stat .bar.today { outline: 1.5px dashed #9a9aa0; outline-offset: -1.5px; }
 .stat .bar.today .o { opacity: .7; }
 .stat .bar.nodata { background: repeating-linear-gradient(135deg, #f2f2f5 0 4px, #e6e6ea 4px 8px); }
@@ -358,7 +385,7 @@ details.fold > .stat:first-of-type .out-title { margin-top: 2px; }
 [data-theme=dark] {
   color-scheme: dark;
   --ink: #ececf1; --muted: #9a9aa3; --line: #2e323b; --bg: #121419; --card: #1c1f26; --accent: #5ea0ff;
-  --on: #4cc06f; --off: #ef6b66; --shadow: 0 2px 12px rgba(0, 0, 0, .5);
+  --on: #4cc06f; --off: #ef6b66; --emerg: #c565b4; --shadow: 0 2px 12px rgba(0, 0, 0, .5);
 }
 [data-theme=dark] #map { background: #1a1d23; }
 [data-theme=dark] #q, [data-theme=dark] #sugg, [data-theme=dark] #sugg .house, [data-theme=dark] #locate, [data-theme=dark] .btn,
@@ -397,7 +424,9 @@ details.fold > .stat:first-of-type .out-title { margin-top: 2px; }
 [data-theme=dark] .maplibregl-ctrl-attrib { background: rgba(28, 31, 38, .8); color: #aaa; }
 [data-theme=dark] .maplibregl-ctrl-attrib a { color: #ccc; }
 [data-theme=dark] .maplibregl-ctrl-attrib-button { filter: invert(1); }
-[data-theme=dark] .stat .bar { background: #2a2d35; }
+[data-theme=dark] .stat .bar, [data-theme=dark] .gcmp .track { background: #2a2d35; }
+[data-theme=dark] .gcmp button:hover { background: #2a2d35; }
+[data-theme=dark] .gcmp li.mine button { background: #3a2528; }
 [data-theme=dark] .stat .bar.nodata { background: repeating-linear-gradient(135deg, #2a2d35 0 4px, #23262e 4px 8px); }
 
 /* ---------- simpler card: one answer, where it comes from, folded extras ---------- */
@@ -422,3 +451,4 @@ details.fold.notify .nt-row { margin-top: 8px; }
 .residents { margin-top: 12px; }
 .residents .res-line { margin-top: 8px; }
 [data-theme=dark] .why { color: #c9c9d0; }
+details.fold.card-fold { background: var(--card); border: 0; border-radius: var(--radius); padding: 12px 14px; margin: 0 0 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, .06); }

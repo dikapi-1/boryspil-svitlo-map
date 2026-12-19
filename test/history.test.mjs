@@ -46,3 +46,14 @@ test('Telegram forecast days: all groups needed, "no outages" posts recognised, 
   ]);
   assert.equal(best['2026-10-06'].posted, '2026-10-05T19:03:37Z');
 });
+
+test('half-hour slots of a day', async () => {
+  const { daySlotString, forecastSlots } = await import('../lib/history.mjs');
+  const s = daySlotString(hours((h) => (h === 1 ? 'no' : h === 2 ? 'first' : h === 3 ? 'msecond' : 'yes')));
+  assert.equal(s.slice(0, 6), '111002');
+  assert.equal(s.length, 48);
+  const on = Array(48).fill('on');
+  const all = Object.fromEntries(['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2'].map((g) => [g, on]));
+  assert.equal(forecastSlots({ ...all, '1.1': ['off', ...on.slice(1)] })['1.1'].slice(0, 3), '100');
+  assert.equal(forecastSlots({ '1.1': on }), null);
+});
