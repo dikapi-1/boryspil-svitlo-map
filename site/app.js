@@ -812,66 +812,159 @@ function timeline(group, offset) {
     <div class="periods">${text}</div></div>`;
 }
 
-/* ---------- statistics: hours without power by the schedule ---------- */
+/* ---------- statistics: hours without power by the schedule and from outages outside it ---------- */
 
+// Sums are in site/stats.js (SvitloStats). The visitor picks a week or a month; the choice is kept.
+const ST = self.SvitloStats;
 const fmtH = (h) => String(Math.round(h * 10) / 10).replace('.', ',');
 const dayWordN = (n) => (n % 10 === 1 && n % 100 !== 11 ? 'день' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'дні' : 'днів');
+const ddmm = (d) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+state.statsDays = Number(localStorage.getItem('svitlo.statsDays')) === 30 ? 30 : 7;
+const nowMin = () => Math.floor(Date.now() / 60000);
 
-/** Hours off for a group over the last `n` days before today (final days only). */
-function pastTotals(group, n) {
-  let days = 0, off = 0, maybe = 0;
-  for (let i = 1; i <= n; i++) {
-    const v = state.history?.days?.[kyivDate(-i)];
-    // "none": the source had no schedule for that day, which is unknown rather than zero hours.
-    if (!v?.g || v.partial || v.missing || v.none) continue;
-    days++;
-    const [o, m] = v.g[group] || [0, 0];
-    off += o; maybe += m;
+/** Outages outside the schedule by address, worked out again only when the data or the minute changes. */
+const statsCache = { key: '', houses: null, cmp: new Map() };
+function statsData() {
+  const key = `${nowMin()}|${outHist.at}|${state.history?.updated}`;
+  if (statsCache.key !== key) { statsCache.key = key; statsCache.houses = ST.houseOutages(outHist.data, nowMin()); statsCache.cmp.clear(); }
+  return statsCache;
+}
+function comparison(n) {
+  const c = statsData();
+  if (!c.cmp.has(n)) c.cmp.set(n, ST.compare(state.history, outHist.data, state.groupsData, GROUPS, kyivDate(0), n, nowMin()));
+  return c.cmp.get(n);
+}
+
+function rangeSeg() {
+  return `<div class="seg stats-range" role="radiogroup" aria-label="Період">${[[7, 'Тиждень'], [30, 'Місяць']].map(([n, t]) => `<button type="button" data-act="stats-days" data-days="${n}" role="radio" aria-checked="${n === state.statsDays}" class="${n === state.statsDays ? 'active' : ''}">${t}</button>`).join('')}</div>`;
+}
+
+/** Since when outages outside the schedule are counted, as "дд.мм", if that is inside the period. */
+function emergencySince(n) {
+  const H = outHist.data;
+  if (!H) return null;
+  const since = kyivParts(minToDate(H.since)).date;
+  return since > kyivDate(-n) ? ddmm(since) : null;
+}
+
+/** Bars for the last `n` days and today: scheduled hours off, possible hours, and (for an address) emergency hours outside the schedule. */
+function dayBars(group, n, outs) {
+  const H = state.history;
+  const bars = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const date = kyivDate(-i);
+    const v = H.days[date];
+    const d = ST.addressDay(H, outs ? outHist.data : null, outs, group, date, nowMin());
+    const ex = d.extra / 60;
+    const parts = [];
+    if (d.known) parts.push(`за графіком ${fmtH(d.off)} год${d.maybe ? `, можливо ще ${fmtH(d.maybe)}` : ''}`);
+    else parts.push(v?.none ? 'графіка відключень не було' : 'графіка немає в даних');
+    if (ex > 0) parts.push(`аварійно поза графіком ${fmtDur(d.extra)}`);
+    const label = `${ddmm(date)}: ${parts.join(', ')}${i === 0 ? ' (сьогодні)' : v?.src === 'tg' ? ' (графік за прогнозом ElectroNews)' : ''}`;
+    bars.push(`<span class="bar${d.known || ex ? '' : ' nodata'}${i === 0 ? ' today' : ''}" title="${label}" aria-label="${label}">
+      <i class="m" style="height:${(d.maybe / 24) * 100}%"></i><i class="e" style="height:${(Math.min(ex, 24) / 24) * 100}%"></i><i class="o" style="height:${(d.off / 24) * 100}%"></i></span>`);
   }
-  return { days, off, maybe };
+  return `<div class="bars" style="--n:${n}">${bars.join('')}</div>
+    <div class="axis"><span>${ddmm(kyivDate(-(n - 1)))}</span><span>сьогодні</span></div>`;
 }
 
-/** Average hours off per day over the last `n` days, across all groups. */
-function townAverage(n) {
-  let sum = 0, cnt = 0;
-  for (const g of GROUPS) { const t = pastTotals(g, n); if (t.days) { sum += t.off / t.days; cnt++; } }
-  return cnt ? sum / cnt : null;
+/** The summary for one address or group: total hours without power, split into schedule and emergencies. */
+function totalsBlock(sel, g, n) {
+  const H = state.history, cmp = comparison(n);
+  const isAddr = sel.kind === 'addr' && !/^с\. /.test(sel.street || '');
+  const outs = isAddr ? statsData().houses.get(`${sel.street}|${sel.house}`) || [] : null;
+  const t = isAddr ? ST.addressTotals(H, outHist.data, outs, g, kyivDate(0), n, nowMin()) : null;
+  const row = cmp.groups.find((r) => r.g === g);
+  if (!row || !row.days) return { html: '', head: '' };
+  // An address: its own emergencies. A group: the average address of the group.
+  const extraMin = isAddr ? t.extra : (cmp.covered ? row.extraPerHouse : 0);
+  const haveEmergency = !!outHist.data && (isAddr || cmp.covered);
+  const total = row.off + extraMin / 60;
+  const perDay = total / row.days;
+  const since = emergencySince(n);
+  const town = cmp.town;
+  const diff = town == null ? '' : Math.abs(perDay - town) < 0.5 ? 'як у середньому по місту' : perDay > town ? `більше, ніж у середньому по місту (${fmtH(town)})` : `менше, ніж у середньому по місту (${fmtH(town)})`;
+  const emergencyLine = !outHist.data ? (outHist.loading ? 'аварії поза графіком: завантаження…' : '')
+    : isAddr
+      ? (t.extra ? `аварії поза графіком: <b>${fmtDur(t.extra)}</b>` : 'аварій поза графіком не було')
+      : `аварії поза графіком: <b>${fmtDur(row.extraPerHouse)}</b> на адресу в середньому`;
+  const html = `<div class="stat-total">
+      <div class="big"><b>${fmtH(total)} год</b> без світла за ${row.days} ${dayWordN(row.days)}${row.days < n ? ` з ${n}` : ''}</div>
+      <div class="small">≈ ${fmtH(perDay)} год на добу${diff ? `, ${diff}` : ''}</div>
+      <ul class="stat-split">
+        <li class="o">за графіком ДТЕК: <b>${fmtH(row.off)} год</b>${row.days ? ` (${fmtH(row.perDay)} на добу)` : ''}</li>
+        ${emergencyLine ? `<li class="e">${emergencyLine}${since && haveEmergency ? `, рахуються з ${since}` : ''}</li>` : ''}
+      </ul></div>`;
+  return { html, head: `${fmtH(total)} год за ${n === 7 ? 'тиждень' : 'місяць'}`, outs };
 }
+
+/** All groups side by side: hours per day by the schedule plus the average emergency hours of an address. */
+function groupCompare(n, mine) {
+  const cmp = comparison(n);
+  const rows = cmp.groups.filter((r) => r.days).sort((a, b) => b.total - a.total);
+  if (!rows.length) return '';
+  const max = Math.max(...rows.map((r) => r.total), 1);
+  const list = rows.map((r) => {
+    const ex = r.total - r.perDay;
+    const tip = `Черга ${r.g}: ${fmtH(r.perDay)} год на добу за графіком${ex >= 0.05 ? ` і ${fmtH(ex)} год аварій поза графіком на адресу` : ''}`;
+    return `<li class="${mine.includes(r.g) ? 'mine' : ''}" title="${tip}"><button type="button" data-group="${r.g}" style="--gc:${GROUP_COLORS[r.g]}"><span class="gl"><i></i>${r.g}</span>
+      <span class="track"><i class="o" style="width:${(r.perDay / max) * 100}%"></i><i class="e" style="width:${(ex / max) * 100}%"></i></span>
+      <span class="v">${fmtH(r.total)}</span></button></li>`;
+  }).join('');
+  return `<div class="small out-title"><b>Порівняння черг</b>, годин без світла на добу</div>
+    <ul class="gcmp">${list}</ul>
+    ${cmp.town != null ? `<div class="small">У середньому по місту: <b>${fmtH(cmp.town)} год на добу</b> (з урахуванням кількості адрес у черзі).</div>` : ''}`;
+}
+
+/** Streets with the most emergency hours outside the schedule. */
+function streetTop(n, count = 6) {
+  const cmp = comparison(n);
+  if (!outHist.data) return outHist.loading ? '<div class="small">Аварії по вулицях: завантаження…</div>' : '';
+  const since = emergencySince(n);
+  const top = cmp.streets.slice(0, count);
+  const title = `<div class="small out-title"><b>⚠ Найбільше аварій поза графіком</b>${since ? `, з ${since}` : ''}</div>`;
+  if (!top.length) return `${title}<div class="small">Аварійних відключень за цей час не було.</div>`;
+  return `${title}<ol class="street-top">${top.map((s) => `<li><span>${escapeHtml(s.street)}</span><span class="meta">${s.houses} ${houseWord(s.houses)}, ${fmtDur(s.perHouse)} у кожному в середньому</span></li>`).join('')}</ol>`;
+}
+
+const STATS_NOTE = 'За графіком ДТЕК: темне — світла немає, світле — можливе відключення. Фіолетове — аварійні відключення, які ДТЕК показував для адреси поза графіком (години, що збігаються з графіком, рахуються один раз). Дні до 12.12 взято з щоденних прогнозів каналу ElectroNews Бориспіль.';
 
 function statsPart(groups, sel) {
   const H = state.history;
-  const blocks = !H?.days ? '' : groups.slice(0, 3).map((g) => {
-    const week = pastTotals(g, 7), month = pastTotals(g, 30);
-    if (!week.days && !month.days) return '';
-    // Last 14 days and today: bars of hours off (solid) and possible outages (light).
-    const bars = [];
-    for (let i = 13; i >= 0; i--) {
-      const d = kyivDate(-i), v = H.days[d];
-      const [o, m] = v?.g?.[g] || [0, 0];
-      const known = v?.g && !v.missing && !v.none;
-      const label = `${d.slice(8, 10)}.${d.slice(5, 7)}: ${known ? `без світла ${fmtH(o)} год${m ? `, можливо ще ${fmtH(m)}` : ''}${i === 0 ? ' (сьогодні, за графіком)' : v?.src === 'tg' ? ' (графік ДТЕК за прогнозом ElectroNews)' : ''}` : v?.none ? 'графіка відключень не було' : 'немає даних'}`;
-      bars.push(`<span class="bar${known ? '' : ' nodata'}${i === 0 ? ' today' : ''}" title="${label}" aria-label="${label}">
-        <i class="m" style="height:${(m / 24) * 100}%"></i><i class="o" style="height:${(o / 24) * 100}%"></i></span>`);
-    }
-    const avg = townAverage(7);
-    const perDay = week.days ? week.off / week.days : 0;
-    const cmp = avg == null || !week.days ? '' : Math.abs(perDay - avg) < 0.5 ? ', як у середньому по місту'
-      : perDay > avg ? `, більше за середнє по місту (${fmtH(avg)})` : `, менше за середнє по місту (${fmtH(avg)})`;
-    return `<div class="stat">
+  const n = state.statsDays;
+  const isAddr = sel?.kind === 'addr';
+  if (isAddr || sel?.kind === 'group') needOutageHistory();
+  const parts = !H?.days ? [] : groups.slice(0, 3).map((g) => {
+    const t = totalsBlock(sel, g, n);
+    if (!t.html) return null;
+    return { head: t.head, html: `<div class="stat">
       ${groups.length > 1 ? `<div class="small" style="margin-top:6px"><b>Черга ${g}</b></div>` : ''}
-      <div class="bars">${bars.join('')}</div>
-      <div class="axis"><span>${kyivDate(-13).slice(8, 10)}.${kyivDate(-13).slice(5, 7)}</span><span>сьогодні</span></div>
-      <div class="periods">${week.days ? `За ${week.days} ${dayWordN(week.days)}: <b>${fmtH(week.off)} год</b> без світла, ${fmtH(perDay)} год на добу${cmp}.` : ''}
-      ${month.days > week.days ? ` За ${month.days} ${dayWordN(month.days)}: ${fmtH(month.off)} год.` : ''}</div>
-    </div>`;
-  }).join('');
-  const hist = sel?.kind === 'addr' ? outageHistoryPart(sel) : null;
-  if (!blocks && !hist) return '';
-  const w = blocks ? pastTotals(groups[0], 7) : null;
-  const head = [w?.days ? `за ${w.days} ${dayWordN(w.days)} ${fmtH(w.off)} год без світла` : '', hist?.head || ''].filter(Boolean).join(', ');
+      ${t.html}${dayBars(g, n === 7 ? 14 : 30, t.outs)}</div>` };
+  }).filter(Boolean);
+  const hist = isAddr ? outageHistoryPart(sel) : null;
+  if (!parts.length && !hist) return '';
+  const head = parts[0]?.head || hist?.head || '';
   return `<details class="fold stats" data-sec="stats"${isOpen('stats')}><summary>📊 Статистика відключень <span>${head}</span></summary>
+    ${parts.length ? `<div class="stats-top">${rangeSeg()}</div>${parts.map((p) => p.html).join('')}` : ''}
+    ${parts.length ? groupCompare(n, groups) : ''}
     ${hist?.html || ''}
-    ${blocks ? `${hist ? '<div class="small out-title"><b>Години без світла за графіком</b></div>' : ''}${blocks}<div class="small">За графіком ДТЕК: години, коли світла немає (темне) і коли можливе відключення (світле). Дні до 12.12 взято з щоденних прогнозів каналу ElectroNews Бориспіль, які переписують графік ДТЕК.</div>` : ''}</details>`;
+    ${parts.length ? `<div class="small">${STATS_NOTE}</div>` : ''}</details>`;
+}
+
+/** Statistics for the whole town, on the start card. */
+function townStats() {
+  const H = state.history;
+  if (!H?.days) return '';
+  const open = state.openSecs.has('town');
+  if (open) needOutageHistory();
+  const n = state.statsDays;
+  const cmp = comparison(n);
+  const head = cmp.town != null ? `${fmtH(cmp.town)} год на добу` : '';
+  return `<details class="fold stats card-fold" data-sec="town"${isOpen('town')}><summary>📊 Статистика по місту <span>${head}</span></summary>
+    ${open ? `<div class="stats-top">${rangeSeg()}</div>
+    ${groupCompare(n, state.my?.kind === 'group' ? [state.my.group] : state.my ? groupsOf(state.my.street, state.my.house) : [])}
+    ${streetTop(n)}
+    <div class="small">Темне — години без світла за графіком ДТЕК, фіолетове — аварійні відключення поза графіком у середньому на одну адресу черги. Натисніть на чергу, щоб побачити її графік. Села громади поки не враховано.</div>` : ''}</details>`;
 }
 
 /* ---------- history of outages outside the schedule at one address ---------- */
@@ -889,7 +982,7 @@ function needOutageHistory() {
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => { if (j?.v === 1) outHist.data = j; })
     .catch(() => {})
-    .finally(() => { outHist.loading = false; outHist.at = Date.now(); if (state.sel?.kind === 'addr') renderCards(); });
+    .finally(() => { outHist.loading = false; outHist.at = Date.now(); renderCards(); });
 }
 
 const minToDate = (m) => new Date(m * 60000);
@@ -934,7 +1027,7 @@ function outageHistoryPart(sel) {
   const total = recent.reduce((n, e) => n + e.minutes, 0);
   const longest = recent.reduce((n, e) => Math.max(n, e.minutes), 0);
   const summary = recent.length
-    ? `${period}: <b>${recent.length} ${timesWord(recent.length)}</b>, разом <b>${fmtDur(total)}</b> без світла${recent.length > 1 ? `, найдовше ${fmtDur(longest)}` : ''}.`
+    ? `${period}: <b>${recent.length} ${timesWord(recent.length)}</b>, разом <b>${fmtDur(total)}</b>${recent.length > 1 ? `, найдовше ${fmtDur(longest)}` : ''}.`
     : `${period} відключень поза графіком за цією адресою не було.`;
   const rows = list.slice(0, 6).map((e) => {
     const a = minToDate(e.start), b = minToDate(e.end);
@@ -1080,6 +1173,7 @@ function renderCards() {
     if (state.my && !sameAs(sel, state.my)) html += myMini();
   } else {
     html += state.my ? myMini() : emptyCard();
+    html += townStats();
   }
   el.innerHTML = html;
   updatePeek();
@@ -1093,6 +1187,7 @@ $('cards').addEventListener('toggle', (e) => {
   const k = e.target.dataset?.sec;
   if (!k) return;
   if (e.target.open) state.openSecs.add(k); else state.openSecs.delete(k);
+  if (k === 'town' && e.target.open && !e.target.querySelector('.stats-top')) renderCards(); // drawn only when opened
 }, true);
 $('cards').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act],[data-group],[data-house]');
@@ -1117,6 +1212,10 @@ $('cards').addEventListener('click', (e) => {
     case 'share': share(sel); break;
     case 'rep-on': sendReport(sel, 'on'); break;
     case 'rep-off': sendReport(sel, 'off'); break;
+    case 'stats-days':
+      state.statsDays = Number(b.dataset.days);
+      try { localStorage.setItem('svitlo.statsDays', String(state.statsDays)); } catch (err) { /* private mode */ }
+      renderCards(); break;
     default:
   }
 });
